@@ -3,7 +3,7 @@
 通过 WorkBuddy 在本地生成的代码、工具与项目的归档仓库，便于换机、重装或日后继续使用时快速找回。
 
 - 归档日期：2026-12-18
-- 关联私有仓库：`workbuddy-system`（报表审核系统、wb-dns-split、wb-browser-proxy-win，含内部环境信息，仅本人可见）
+- 关联私有仓库：`uostools-system`（报表审核系统、wb-dns-split、wb-browser-proxy-win，含内部环境信息，仅本人可见）
 - 整理原则：只收录代码与可复用工具；工作文稿、凭据、运行数据、依赖与构建产物不纳入
 
 ## 目录索引
@@ -32,7 +32,7 @@
 
 ## 未纳入本仓库的内容
 
-- 报表审核系统、wb-dns-split、wb-browser-proxy-win：移至私有仓库 `workbuddy-system`
+- 报表审核系统、wb-dns-split、wb-browser-proxy-win：移至私有仓库 `uostools-system`
 - 一年级期中测试卷（3 个 HTML）：无复用价值，不收录
 - 工作文稿与汇报材料（与代码无关，且含内部信息）
 - 含凭据的签到与自动化脚本（如 `wb_sign/`，含令牌文件与日志）
