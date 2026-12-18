@@ -1,0 +1,57 @@
+DocuPrint M268 dw / UOS 20 (aarch64) 扫描排查与结论
+排查时间: 2026-12-08
+
+【结论】
+1) 现在装的是"打印专用"驱动，不含任何扫描组件 → 装它永远不会带出扫描。
+2) 该机型在本机上的扫描通道目前完全没通：USB 侧没有任何 SANE 后端认它的扫描接口；
+   网络侧该机也没有开启 eSCL/AirScan，且未连网线。
+3) 所以"能不能扫描"不是驱动设置问题，而是需要额外装扫描组件(SANE eSCL/AirScan 或厂商 ScanGear)
+   并让机器具备可用的扫描通道(USB 原生通道 / 开启 eSCL 联网 / WSD)。
+
+【现场检查证据】
+- 系统: UOS Desktop 20 Professional, aarch64
+- 打印机 FX-DocuPrint-M268-dw, URI: usb://FX/DocuPrint%20M268%20dw?serial=<redacted>
+- PPD: *NickName: "FX DocuPrint P268 dw(Bisheng)"
+       *cupsFilter: application/vnd.cups-pdf 100 gstobmp
+  说明走的是 半升(bisheng)/deepinwine 的 Windows 打印转译方案（/opt/deepinwine/printer_drv/
+  printer-driver-bisheng-fx-docuprint-p268-b/files/windows/system32/BRLM03A.DLL 等）——纯打印。
+- dpkg -L printer-driver-bisheng-fx-docuprint-p268-b | grep sane|scan → 无输出，确认无扫描后端。
+- USB 设备 0550:0193 "FX DocuPrint", serial <redacted>
+    iface 1.0: class 07/01/02 (打印机)  driver=usblp
+    iface 1.1: class ff/ff/ff (厂商私有) driver=(无)   ← 扫描走这里，没人驱动它
+- sane-find-scanner → No USB scanners found
+- scanimage -L → No scanners were identified
+- /etc/sane.d/xerox_mfp.conf 中 0550 条目数 = 0（该后端不支持富士施乐此系列）
+- /etc/sane.d/dll.conf 未启用 airscan / escl（本机也根本没装 sane-airscan）
+- UOS 源里有 sane-airscan 0.99.29-1.1（未安装），simple-scan 未安装
+- 已装扫描 GUI: org.deepin.scanner 5.5.37（"扫描助手"，依赖 SANE 找到设备才可用）
+- /opt/pfufs 是理光 PFU(fi 系列)扫描仪驱动，devicetable 中无 M268/0x0193，与此机无关
+- 网络: 本机 192.168.1.10/24 (<iface>)；M268 目前只走 USB，无线未接入本网段
+  192.168.1.100 是另一台设备(HTTPD web manager, 开 80/443/23，无 /eSCL /ScannerCapabilities → 404)
+
+【建议做法，按优先级】
+A. 首选：网络 eSCL/AirScan（Linux 上富士施乐一体机最靠谱的扫描方式）
+   1. sudo apt install sane-airscan   （UOS 源里有）
+   2. 把 M268 接入同一局域网（网线或 Wi-Fi，机器面板 网络设置 里配）
+   3. 机器面板/网页里确认开启 eSCL/AirScan / 网络扫描，记下 IP
+   4. scanimage -L  应出现 "airscan:e0:FX DocuPrint M268 dw"
+   5. scanimage --format=jpeg --resolution=300 -o /tmp/test.jpg  验证
+   6. 用"扫描助手"(org.deepin.scanner) 即可出图
+   若 eSCL 没开，可再装 sane-utils 的 WSD 支持或用 sane-airscan 的 WSD 模式。
+
+B. 次选：装厂商 ScanGear / FxLinuxScanDriver
+   到 富士胶片商业创新驱动下载站 https://m3support-fb.fujifilm-fb.com.cn/driver_downloads/www/
+   选 DocuPrint M268 dw + Linux，看是否提供 arm64 的扫描驱动包
+   （多数富士施乐 Linux 扫描驱动只出 x86_64，aarch64 常无包，装前先确认架构）。
+
+C. 兜底：USB 私有接口原生驱动
+   需要厂商或社区提供 0550:0193 的 SANE 后端；目前 xerox_mfp 不支持，
+   不建议自己改 conf 硬加（后端不认协议，加了也是空转）。
+
+D. 完全绕开驱动：机器面板"扫描到U盘/扫描到邮箱/扫描到SMB/FTP"
+   在机器上直接扫到 U 盘或共享目录，电脑端不用装任何扫描驱动。
+
+【快速验证命令】
+  sudo apt install sane-airscan
+  scanimage -L
+  scanimage --format=jpeg --resolution=300 -o ~/扫描测试.jpg
