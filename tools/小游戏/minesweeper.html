@@ -1,0 +1,3320 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>美化版扫雷游戏</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        body {
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            color: #fff;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            animation: fadeInDown 0.8s ease-out;
+        }
+
+        .header h1 {
+            font-size: 3rem;
+            background: linear-gradient(45deg, #00d2ff, #3a7bd5);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-shadow: 0 4px 20px rgba(0, 210, 255, 0.3);
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            font-size: 1.1rem;
+            color: #a0aec0;
+        }
+
+        /* UOS 优化：去掉 backdrop-filter（软件渲染下代价极高），改用不透明近似色 */
+        .game-container {
+            background: #232a45;
+            border-radius: 20px;
+            padding: 10px 30px 5px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            animation: fadeInUp 0.8s ease-out;
+            width: fit-content;
+        }
+
+        .game-container[hidden] {
+            display: none;
+        }
+
+        .controls {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 12px;
+            flex-wrap: wrap;
+            gap: 15px;
+        }
+
+        .difficulty-selector {
+            display: flex;
+            gap: 10px;
+        }
+
+        .difficulty-btn {
+            padding: 7px 18px;
+            border: none;
+            border-radius: 10px;
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            border: 2px solid transparent;
+        }
+
+        .difficulty-btn:hover {
+            background: rgba(255, 255, 255, 0.2);
+            transform: translateY(-2px);
+        }
+
+        .difficulty-btn.active {
+            background: linear-gradient(135deg, #00d2ff, #3a7bd5);
+            border-color: rgba(255, 255, 255, 0.3);
+            box-shadow: 0 4px 15px rgba(0, 210, 255, 0.4);
+        }
+
+        .game-info {
+            display: flex;
+            gap: 20px;
+            align-items: center;
+        }
+
+        .info-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(255, 255, 255, 0.1);
+            padding: 6px 13px;
+            border-radius: 9px;
+            font-weight: 600;
+        }
+
+        .info-item .best {
+            color: #feca57;
+        }
+
+        .info-icon {
+            font-size: 1.05rem;
+        }
+
+        .restart-btn {
+            padding: 7px 18px;
+            border: 2px solid transparent;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #ff6b6b, #ee5a24);
+            color: #fff;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 15px rgba(238, 90, 36, 0.4);
+        }
+
+        .restart-btn:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 6px 20px rgba(238, 90, 36, 0.6);
+        }
+
+        /* 工具栏：辅助开关 / 特效等级 / 记录管理 */
+        .toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 14px;
+            align-items: center;
+            margin-bottom: 20px;
+            padding: 10px 14px;
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 12px;
+        }
+
+        .toolbar .toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-weight: 600;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .toolbar select {
+            margin-left: 4px;
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 6px;
+            padding: 3px 6px;
+        }
+
+        .link-btn {
+            background: none;
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            color: #fff;
+            border-radius: 8px;
+            padding: 5px 10px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: background-color 0.2s ease;
+        }
+
+        .link-btn:hover {
+            background: rgba(255, 255, 255, 0.15);
+        }
+
+        .board {
+            display: inline-grid;
+            gap: 2px;
+            background: rgba(0, 0, 0, 0.2);
+            padding: 10px;
+            border-radius: 15px;
+            box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.3);
+        }
+
+        /* UOS 优化：纯色背景 + 单层阴影 + 仅 background-color 过渡，避免逐格重绘渐变与多层阴影 */
+        .cell {
+            width: 38px;
+            height: 38px;
+            border: none;
+            border-radius: 8px;
+            font-weight: 700;
+            font-size: 1.2rem;
+            line-height: 1;
+            cursor: pointer;
+            transition: background-color 0.08s linear;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            contain: layout style paint;
+        }
+
+        .cell.hidden {
+            background-color: #4a5870;
+            box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.15), inset -2px -2px 0 rgba(0, 0, 0, 0.35);
+        }
+
+        .cell.hidden:hover {
+            background-color: #5c6c88;
+        }
+
+        .cell.hidden:active {
+            background-color: #36425a;
+        }
+
+        .cell.revealed {
+            background-color: #161b29;
+            box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.5);
+        }
+
+        .cell.mine {
+            background-color: #d0392b;
+        }
+
+        .cell.mine.boom {
+            animation: explode 0.4s ease-out;
+        }
+
+        .cell.flagged {
+            background-color: #e08b12;
+        }
+
+        .cell.flagged::after {
+            content: '🚩';
+            font-size: 1.4rem;
+        }
+
+        .cell[data-mine="true"].revealed {
+            background-color: #c0392b;
+        }
+
+        .cell[data-mine="true"].flagged {
+            background-color: #27ae60;
+        }
+
+        .cell[data-mine="true"].flagged::after {
+            content: '✓';
+            color: white;
+            font-size: 1.5rem;
+        }
+
+        .cell[data-number="1"] { color: #2980ff !important; }
+        .cell[data-number="2"] { color: #27ae60 !important; }
+        .cell[data-number="3"] { color: #e74c3c !important; }
+        .cell[data-number="4"] { color: #8e44ad !important; }
+        .cell[data-number="5"] { color: #d35400 !important; }
+        .cell[data-number="6"] { color: #16a085 !important; }
+        .cell[data-number="7"] { color: #2c3e50 !important; }
+        .cell[data-number="8"] { color: #7f8c8d !important; }
+
+        .status-message {
+            text-align: center;
+            margin-top: 0;
+            font-size: 1.5rem;
+            font-weight: 700;
+            min-height: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .status-message:not(:empty) {
+            margin-top: 10px;
+            min-height: 36px;
+        }
+
+        /* UOS 优化：胜利文字原为无限循环动画，会持续占用重绘，改为有限次数 */
+        .status-message.win {
+            color: #2ecc71;
+            text-shadow: 0 0 20px rgba(46, 204, 113, 0.5);
+            animation: pulse 1s ease-in-out 3;
+        }
+
+        .status-message.lose {
+            color: #e74c3c;
+            text-shadow: 0 0 20px rgba(231, 76, 60, 0.5);
+            animation: shake 0.5s ease-out;
+        }
+
+        /* 结算卡 — 与棋盘左右并排 */
+        .game-area {
+            display: flex;
+            align-items: flex-start;
+            gap: 20px;
+            justify-content: center;
+        }
+
+        .result-card {
+            background: rgba(255, 255, 255, 0.07);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 14px;
+            padding: 18px 22px;
+            min-width: 240px;
+            max-width: 300px;
+            flex-shrink: 0;
+            animation: fadeInUp 0.4s ease-out;
+        }
+
+        .result-card[hidden] {
+            display: none;
+        }
+
+        .rc-head {
+            font-size: 1.4rem;
+            font-weight: 800;
+            margin-bottom: 10px;
+            color: #2ecc71;
+        }
+
+        .rc-row {
+            margin: 6px 0;
+            font-size: 1.05rem;
+        }
+
+        .rc-row b {
+            color: #fff;
+        }
+
+        .rc-newrec {
+            color: #feca57;
+            font-weight: 800;
+            margin-left: 8px;
+            animation: pulse 1s ease-in-out 3;
+        }
+
+        .rc-stars {
+            font-size: 1.8rem;
+            margin: 10px 0;
+            letter-spacing: 4px;
+        }
+
+        .rc-note {
+            font-size: 0.85rem;
+            color: #a0aec0;
+            margin-top: 4px;
+        }
+
+        .rc-badges {
+            margin-top: 10px;
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .badge {
+            font-size: 1.6rem;
+            filter: drop-shadow(0 0 6px rgba(254, 202, 87, 0.6));
+            animation: popIn 0.4s ease-out;
+        }
+
+        .rc-close {
+            margin-top: 12px;
+            background: none;
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            color: #fff;
+            border-radius: 8px;
+            padding: 6px 14px;
+            cursor: pointer;
+        }
+
+        .rc-name {
+            margin-top: 10px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .rc-input {
+            background: rgba(255, 255, 255, 0.12);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            color: #fff;
+            border-radius: 6px;
+            padding: 4px 8px;
+            width: 120px;
+            font-size: 0.9rem;
+        }
+
+        .rc-save {
+            background: #00d2ff;
+            border: none;
+            color: #06283d;
+            border-radius: 6px;
+            padding: 5px 12px;
+            font-weight: 700;
+            cursor: pointer;
+        }
+
+        .rc-save:hover {
+            background: #35e0ff;
+        }
+
+        body.light-theme .rc-input {
+            background: rgba(0, 0, 0, 0.06);
+            border-color: rgba(0, 0, 0, 0.2);
+            color: #2d3748;
+        }
+
+        /* 新纪录金光 */
+        .gold-flash {
+            animation: goldFlash 1.2s ease-out;
+        }
+
+        /* 通关波纹 */
+        .cell.win-pulse {
+            animation: winPulse 0.4s ease-out;
+        }
+
+        /* 彩带画布 */
+        .fx-canvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 9999;
+        }
+
+        .fx-canvas[hidden] {
+            display: none;
+        }
+
+        /* 失败红闪 */
+        .lose-overlay {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 9998;
+            background: radial-gradient(circle at center, rgba(231, 76, 60, 0) 0%, rgba(231, 76, 60, 0.35) 100%);
+            opacity: 0;
+            transition: opacity 0.2s ease-out;
+        }
+
+        .lose-overlay.show {
+            opacity: 1;
+        }
+
+        .lose-overlay[hidden] {
+            display: none;
+        }
+
+        /* 存储提示 / toast */
+        .storage-note {
+            margin-top: 14px;
+            font-size: 0.85rem;
+            color: #feca57;
+            text-align: center;
+        }
+
+        .storage-note[hidden] {
+            display: none;
+        }
+
+        .record-display {
+            margin-left: auto;
+            padding: 4px 12px;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.08);
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            font-weight: 600;
+            color: #ffd479;
+            white-space: nowrap;
+        }
+
+        .record-display .rd-name {
+            color: #00d2ff;
+        }
+
+        body.light-theme .record-display {
+            background: rgba(0, 0, 0, 0.05);
+            border-color: rgba(0, 0, 0, 0.12);
+            color: #b8860b;
+        }
+
+        body.light-theme .record-display .rd-name {
+            color: #667eea;
+        }
+
+        .toast {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.82);
+            color: #fff;
+            padding: 10px 18px;
+            border-radius: 10px;
+            z-index: 10000;
+            font-weight: 600;
+            opacity: 0;
+            transition: opacity 0.25s;
+            pointer-events: none;
+        }
+
+        .toast.show {
+            opacity: 1;
+        }
+
+        @keyframes fadeInDown {
+            from {
+                opacity: 0;
+                transform: translateY(-30px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @keyframes fadeInUp {
+            from {
+                opacity: 0;
+                transform: translateY(30px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @keyframes explode {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.2); }
+            100% { transform: scale(1); }
+        }
+
+        @keyframes pulse {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.05); }
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-5px); }
+            75% { transform: translateX(5px); }
+        }
+
+        @keyframes winPulse {
+            0% { transform: scale(1); }
+            40% { transform: scale(1.18); }
+            100% { transform: scale(1); }
+        }
+
+        @keyframes goldFlash {
+            0% { color: #fff; text-shadow: none; }
+            30% { color: #feca57; text-shadow: 0 0 18px rgba(254, 202, 87, 0.9); }
+            100% { color: #feca57; text-shadow: none; }
+        }
+
+        @keyframes popIn {
+            from { transform: scale(0); }
+            to { transform: scale(1); }
+        }
+
+        /* 顶部导航栏：标题左 | 控件右 */
+        .top-nav {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 48px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 18px;
+            background: rgba(15, 23, 48, 0.92);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+            backdrop-filter: blur(12px);
+            z-index: 100;
+        }
+
+        .nav-title {
+            font-size: 1.05rem;
+            font-weight: 700;
+            background: linear-gradient(45deg, #00d2ff, #3a7bd5);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            white-space: nowrap;
+            line-height: 1;
+        }
+
+        .top-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            position: static;
+        }
+
+        /* 导航栏内的开关与下拉 */
+        .nav-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            user-select: none;
+            white-space: nowrap;
+        }
+
+        .nav-toggle input[type="checkbox"] {
+            accent-color: #00d2ff;
+            width: 14px;
+            height: 14px;
+        }
+
+        .nav-select {
+            background: rgba(255, 255, 255, 0.12);
+            color: #fff;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            border-radius: 6px;
+            padding: 3px 6px;
+            font-size: 0.8rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .top-btn,
+        .theme-toggle {
+            padding: 6px 14px;
+            border: none;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+            font-weight: 600;
+            font-size: 0.85rem;
+            cursor: pointer;
+            transition: background-color 0.2s ease;
+            white-space: nowrap;
+        }
+
+        .top-btn:hover,
+        .theme-toggle:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+
+        body {
+            padding-top: 56px;   /* 补偿固定导航栏高度 */
+        }
+
+        body.light-theme .top-nav {
+            background: rgba(242, 245, 250, 0.95);
+            border-bottom-color: rgba(0, 0, 0, 0.1);
+        }
+
+        body.light-theme .nav-select {
+            background: rgba(0, 0, 0, 0.06);
+            border-color: rgba(0, 0, 0, 0.15);
+            color: #2d3748;
+        }
+
+        /* 亮色主题 */
+        body.light-theme {
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+        }
+
+        body.light-theme .game-container {
+            background: #f2f5fa;
+            color: #2d3748;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+        }
+
+        body.light-theme .header h1 {
+            background: linear-gradient(45deg, #667eea, #764ba2);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        body.light-theme .header p {
+            color: #4a5568;
+        }
+
+        body.light-theme .toolbar select {
+            color: #2d3748;
+            background: rgba(0, 0, 0, 0.08);
+        }
+
+        body.light-theme .link-btn {
+            color: #2d3748;
+            border-color: rgba(0, 0, 0, 0.2);
+        }
+
+        body.light-theme .link-btn:hover {
+            background: rgba(0, 0, 0, 0.06);
+        }
+
+        body.light-theme .difficulty-btn {
+            background: rgba(0, 0, 0, 0.1);
+            color: #2d3748;
+        }
+
+        body.light-theme .difficulty-btn.active {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+        }
+
+        body.light-theme .info-item {
+            background: rgba(0, 0, 0, 0.1);
+            color: #2d3748;
+        }
+
+        body.light-theme .cell.hidden {
+            background-color: #d6dde8;
+            box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.85), inset -2px -2px 0 rgba(0, 0, 0, 0.14);
+        }
+
+        body.light-theme .cell.hidden:hover {
+            background-color: #e6ecf5;
+        }
+
+        body.light-theme .cell.hidden:active {
+            background-color: #c3ccdb;
+        }
+
+        body.light-theme .cell.revealed {
+            background-color: rgba(0, 0, 0, 0.05);
+            color: #2d3748;
+            box-shadow: inset 2px 2px 4px rgba(0, 0, 0, 0.12);
+        }
+
+        body.light-theme .status-message.win {
+            color: #27ae60;
+        }
+
+        body.light-theme .status-message.lose {
+            color: #e74c3c;
+        }
+
+        body.light-theme .result-card {
+            background: rgba(0, 0, 0, 0.04);
+            border-color: rgba(0, 0, 0, 0.12);
+        }
+
+        body.light-theme .rc-head {
+            color: #27ae60;
+        }
+
+        body.light-theme .rc-row b {
+            color: #2d3748;
+        }
+
+        body.light-theme .rc-close {
+            color: #2d3748;
+            border-color: rgba(0, 0, 0, 0.2);
+        }
+
+        /* 游戏说明弹窗 */
+        .instructions {
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.6);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+            padding: 20px;
+        }
+
+        .instructions[hidden] {
+            display: none;
+        }
+
+        .instructions-modal {
+            background: #232a45;
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            border-radius: 15px;
+            padding: 24px 28px;
+            max-width: 520px;
+            width: 100%;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+            animation: popIn 0.25s ease-out;
+        }
+
+        .instructions-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+
+        .instructions-header h3 {
+            margin: 0;
+            color: #00d2ff;
+        }
+
+        .instructions-close {
+            background: none;
+            border: none;
+            color: #a0aec0;
+            font-size: 1.3rem;
+            line-height: 1;
+            cursor: pointer;
+            padding: 4px 10px;
+            border-radius: 6px;
+        }
+
+        .instructions-close:hover {
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+        }
+
+        .instructions-body {
+            text-align: left;
+        }
+
+        .instructions-body p {
+            color: #a0aec0;
+            line-height: 1.6;
+            margin-bottom: 10px;
+        }
+
+        .instructions .key {
+            display: inline-block;
+            padding: 2px 8px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 5px;
+            font-family: monospace;
+            margin: 0 2px;
+        }
+
+        body.light-theme .instructions-modal {
+            background: #f2f5fa;
+            border-color: rgba(0, 0, 0, 0.12);
+        }
+
+        body.light-theme .instructions-header h3 {
+            color: #667eea;
+        }
+
+        body.light-theme .instructions-body p {
+            color: #4a5568;
+        }
+
+        body.light-theme .instructions .key {
+            background: rgba(0, 0, 0, 0.08);
+        }
+
+        @media (max-width: 600px) {
+            .header h1 {
+                font-size: 2rem;
+            }
+
+            .controls {
+                flex-direction: column;
+                align-items: stretch;
+            }
+
+            .difficulty-selector {
+                justify-content: center;
+            }
+
+            .game-info {
+                justify-content: center;
+            }
+
+            .cell {
+                width: 33px;
+                height: 33px;
+                font-size: 1rem;
+            }
+
+            /* 窄屏：结算卡回到棋盘下方 */
+            .game-area {
+                flex-direction: column;
+                align-items: center;
+            }
+
+            .result-card {
+                max-width: 100%;
+            }
+        }
+
+        .nav-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        /* ===== 游戏切换分段控件 ===== */
+        .game-switch {
+            display: inline-flex;
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            border-radius: 8px;
+            overflow: hidden;
+            margin-right: 8px;
+            flex-shrink: 0;
+        }
+
+        .game-switch button {
+            border: none;
+            background: rgba(255, 255, 255, 0.06);
+            color: #fff;
+            font-weight: 600;
+            font-size: 0.82rem;
+            padding: 5px 14px;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: background-color 0.2s ease;
+        }
+
+        .game-switch button + button {
+            border-left: 1px solid rgba(255, 255, 255, 0.18);
+        }
+
+        .game-switch button.active {
+            background: linear-gradient(135deg, #00d2ff, #3a7bd5);
+            color: #fff;
+        }
+
+        body.light-theme .game-switch {
+            border-color: rgba(0, 0, 0, 0.18);
+        }
+
+        body.light-theme .game-switch button {
+            background: rgba(0, 0, 0, 0.05);
+            color: #2d3748;
+        }
+
+        body.light-theme .game-switch button.active {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: #fff;
+        }
+
+        /* ===== 数独 ===== */
+        .sudoku-board {
+            display: grid;
+            grid-template-columns: repeat(9, 60px);
+            grid-template-rows: repeat(9, 60px);
+            gap: 0;
+            background: #1a2030;
+            padding: 6px;
+            border-radius: 12px;
+            border: 3px solid #4a5870;
+            width: fit-content;
+        }
+
+        .scell {
+            width: 60px;
+            height: 60px;
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            background-color: #2a3245;
+            color: #5ec8ff;
+            font-weight: 700;
+            font-size: 1.7rem;
+            line-height: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            user-select: none;
+            position: relative;
+            transition: background-color 0.08s linear;
+            contain: layout style paint;
+        }
+
+        .scell.given {
+            color: #ffffff;
+            background-color: #3f5278;
+            font-weight: 800;
+        }
+
+        .scell.box-right {
+            border-right: 2px solid #6b7a96;
+        }
+
+        .scell.box-bottom {
+            border-bottom: 2px solid #6b7a96;
+        }
+
+        .scell.selected {
+            background-color: #3d6ea5;
+        }
+
+        .scell.same-num {
+            background-color: #2f5d86;
+        }
+
+        .scell.conflict {
+            color: #ff7b7b;
+            background-color: #4a2730;
+        }
+
+        .scell.hover {
+            background-color: #45506a;
+        }
+
+        /* 格子内铅笔候选标记（3×3 小格） */
+        .scell .pencil {
+            position: absolute;
+            inset: 2px;
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            grid-template-rows: repeat(3, 1fr);
+            font-size: 0.92rem;
+            font-weight: 600;
+            color: #8fa3c4;
+            line-height: 1;
+            pointer-events: none;
+        }
+
+        .scell .pencil span {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .scell .pencil span.on {
+            color: #d4e6ff;
+        }
+
+        body.light-theme .sudoku-board {
+            background: #cdd6e4;
+            border-color: #8895ab;
+        }
+
+        body.light-theme .scell {
+            border-color: rgba(0, 0, 0, 0.12);
+            background-color: #e7edf6;
+            color: #1565c0;
+        }
+
+        body.light-theme .scell.given {
+            color: #1a2233;
+            background-color: #c3d0e3;
+            font-weight: 800;
+        }
+
+        body.light-theme .scell.box-right {
+            border-right-color: #5a6b86;
+        }
+
+        body.light-theme .scell.box-bottom {
+            border-bottom-color: #5a6b86;
+        }
+
+        body.light-theme .scell.selected {
+            background-color: #8ab4f8;
+        }
+
+        body.light-theme .scell.same-num {
+            background-color: #a9c8f5;
+        }
+
+        body.light-theme .scell.conflict {
+            color: #c0392b;
+            background-color: #f3d6d6;
+        }
+
+        body.light-theme .scell.hover {
+            background-color: #d3def0;
+        }
+
+        body.light-theme .scell .pencil {
+            color: #5a6b86;
+        }
+
+        body.light-theme .scell .pencil span.on {
+            color: #2d3748;
+        }
+
+        /* 数独：右侧竖排候选标记面板 */
+        .sudoku-candidates {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 6px;
+            background: #232c40;
+            border: 2px solid #4a5870;
+            border-radius: 12px;
+            align-self: stretch;
+        }
+        .cand-mode-btn {
+            width: 100%;
+            padding: 6px 0;
+            border: 2px solid #4a5870;
+            border-radius: 7px;
+            background: rgba(255, 255, 255, 0.08);
+            color: #cdd9ec;
+            font-weight: 700;
+            font-size: 0.82rem;
+            cursor: pointer;
+            transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+        }
+        .cand-mode-btn.active {
+            border-color: #00d2ff;
+            background: linear-gradient(135deg, #00d2ff, #3a7bd5);
+            color: #fff;
+        }
+        .cand-btn {
+            width: 38px;
+            height: 34px;
+            border: none;
+            border-radius: 7px;
+            background: rgba(255, 255, 255, 0.08);
+            color: #cdd9ec;
+            font-weight: 700;
+            font-size: 1.05rem;
+            cursor: pointer;
+            transition: background-color 0.12s ease, color 0.12s ease;
+        }
+        .cand-btn:hover { background: rgba(255, 255, 255, 0.18); }
+        .cand-btn.on {
+            background: linear-gradient(135deg, #00d2ff, #3a7bd5);
+            color: #fff;
+        }
+        /* 悬停空格时高亮可上格（合法）数字 */
+        .cand-btn.hint {
+            box-shadow: 0 0 0 2px #4fd1a5, 0 0 10px rgba(79, 209, 165, 0.6);
+            color: #b8f5dc;
+        }
+        .cand-btn.erase {
+            background: rgba(255, 107, 107, 0.22);
+            color: #ffb3b3;
+        }
+        .cand-btn.erase:hover { background: rgba(255, 107, 107, 0.35); }
+        body.light-theme .cand-btn.erase {
+            background: rgba(231, 76, 60, 0.18);
+            color: #c0392b;
+        }
+        body.light-theme .sudoku-candidates {
+            background: #dde5f0;
+            border-color: #8895ab;
+        }
+        body.light-theme .cand-mode-btn {
+            background: rgba(0, 0, 0, 0.08);
+            color: #2d3748;
+            border-color: #8895ab;
+        }
+        body.light-theme .cand-mode-btn.active {
+            background: linear-gradient(135deg, #00d2ff, #3a7bd5);
+            color: #fff;
+            border-color: #3a7bd5;
+        }
+        body.light-theme .cand-btn {
+            background: rgba(0, 0, 0, 0.08);
+            color: #2d3748;
+        }
+        body.light-theme .cand-btn:hover { background: rgba(0, 0, 0, 0.16); }
+        body.light-theme .cand-btn.on {
+            background: linear-gradient(135deg, #00d2ff, #3a7bd5);
+            color: #fff;
+        }
+        body.light-theme .cand-btn.hint {
+            box-shadow: 0 0 0 2px #1e9e74, 0 0 10px rgba(30, 158, 116, 0.45);
+            color: #137a55;
+        }
+
+        @media (max-width: 600px) {
+            .sudoku-board {
+                grid-template-columns: repeat(9, 42px);
+                grid-template-rows: repeat(9, 42px);
+            }
+
+            .scell {
+                width: 42px;
+                height: 42px;
+                font-size: 1.25rem;
+            }
+
+            .scell .pencil {
+                font-size: 0.7rem;
+            }
+        }
+
+        /* ===== 俄罗斯方块 ===== */
+        .tetris-area {
+            display: flex;
+            align-items: flex-start;
+            gap: 18px;
+            justify-content: center;
+        }
+
+        .tetris-canvas {
+            background: #1a2030;
+            border: 3px solid #4a5870;
+            border-radius: 10px;
+            display: block;
+        }
+
+        body.light-theme .tetris-canvas {
+            background: #e7edf6;
+            border-color: #8895ab;
+        }
+
+        .tetris-side {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            min-width: 150px;
+            align-self: stretch;
+        }
+
+        .tetris-stat {
+            background: rgba(255, 255, 255, 0.08);
+            border-radius: 8px;
+            padding: 6px 10px;
+            font-weight: 600;
+            font-size: 0.95rem;
+        }
+
+        .tetris-stat b {
+            color: #ffd479;
+            margin-left: 6px;
+            font-size: 1.1rem;
+        }
+
+        body.light-theme .tetris-stat {
+            background: rgba(0, 0, 0, 0.06);
+            color: #2d3748;
+        }
+
+        body.light-theme .tetris-stat b {
+            color: #b8860b;
+        }
+
+        .tetris-next-wrap {
+            background: rgba(255, 255, 255, 0.08);
+            border-radius: 8px;
+            padding: 8px;
+            text-align: center;
+            font-size: 0.85rem;
+            font-weight: 600;
+        }
+
+        .tetris-next-box {
+            display: flex;
+            justify-content: center;
+            margin-top: 4px;
+        }
+
+        .tetris-next {
+            background: #1a2030;
+            border-radius: 6px;
+        }
+
+        body.light-theme .tetris-next-wrap {
+            background: rgba(0, 0, 0, 0.06);
+            color: #2d3748;
+        }
+
+        body.light-theme .tetris-next {
+            background: #e7edf6;
+        }
+
+        .tetris-actions {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 6px;
+        }
+
+        .tet-btn {
+            padding: 8px 0;
+            border: none;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+            font-weight: 700;
+            font-size: 1rem;
+            cursor: pointer;
+            transition: background-color 0.15s ease;
+        }
+
+        .tet-btn:hover { background: rgba(255, 255, 255, 0.22); }
+        .tet-btn:active { transform: translateY(1px); }
+
+        body.light-theme .tet-btn {
+            background: rgba(0, 0, 0, 0.08);
+            color: #2d3748;
+        }
+
+        body.light-theme .tet-btn:hover { background: rgba(0, 0, 0, 0.16); }
+
+        .tetris-status {
+            min-height: 20px;
+            text-align: center;
+            font-weight: 700;
+            color: #feca57;
+        }
+
+        @media (max-width: 600px) {
+            .tetris-area { flex-direction: column; align-items: center; }
+        }
+
+        /* 低性能/无障碍：系统开启"减少动态效果"时关闭所有动画 */
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation: none !important;
+                transition: none !important;
+            }
+        }
+    </style>
+</head>
+<body>
+    <nav class="top-nav">
+        <div class="nav-left">
+            <span class="nav-title">💎 小游戏</span>
+            <div class="game-switch">
+                <button id="switch-ms" class="active" onclick="switchGame('ms')">扫雷</button>
+                <button id="switch-sudoku" onclick="switchGame('sudoku')">数独</button>
+                <button id="switch-tetris" onclick="switchGame('tetris')">俄罗斯方块</button>
+            </div>
+        </div>
+        <div class="top-actions">
+            <label class="nav-toggle" id="assist-label"><input type="checkbox" id="assist-toggle" checked> 辅助插旗</label>
+            <label class="nav-toggle">特效
+                <select id="fx-select" class="nav-select">
+                    <option value="full">全</option>
+                    <option value="simple" selected>简</option>
+                    <option value="off">关</option>
+                </select>
+            </label>
+            <button class="top-btn" onclick="openHelp()">📖 游戏说明</button>
+            <button class="theme-toggle" onclick="toggleTheme()">🌙 切换主题</button>
+        </div>
+    </nav>
+
+    <div id="ms-app" class="game-container">
+        <div class="controls">
+            <div class="difficulty-selector">
+                <button class="difficulty-btn active" data-diff="easy" onclick="setDifficulty('easy')">简单 (9×9)</button>
+                <button class="difficulty-btn" data-diff="medium" onclick="setDifficulty('medium')">中等 (16×16)</button>
+                <button class="difficulty-btn" data-diff="hard" onclick="setDifficulty('hard')">困难 (30×16)</button>
+            </div>
+            <div class="game-info">
+                <div class="info-item">
+                    <span class="info-icon">💣</span>
+                    <span id="mine-count">10</span>
+                </div>
+                <div class="info-item">
+                    <span class="info-icon">⏱️</span>
+                    <span id="timer">000</span>
+                </div>
+            </div>
+            <div class="record-display" id="record-display">🏆 最短：—</div>
+            <button class="restart-btn" onclick="restartGame()">🔄 重新开始</button>
+        </div>
+
+        <div class="game-area">
+            <div class="board" id="board"></div>
+            <div class="result-card" id="result-card" hidden></div>
+        </div>
+
+        <div class="status-message" id="status"></div>
+        <div class="storage-note" id="storage-note" hidden>⚠️ 当前浏览器禁用了本地存储，最短记录仅本次会话有效，关闭页面后将丢失。</div>
+    </div>
+
+    <div id="sudoku-app" class="game-container" hidden>
+        <div class="controls">
+            <div class="difficulty-selector" id="sdk-diff-sel">
+                <button class="difficulty-btn active" data-sdiff="easy" onclick="SDK.setDifficulty('easy')">简单</button>
+                <button class="difficulty-btn" data-sdiff="medium" onclick="SDK.setDifficulty('medium')">中等</button>
+                <button class="difficulty-btn" data-sdiff="hard" onclick="SDK.setDifficulty('hard')">困难</button>
+                <button class="difficulty-btn" data-sdiff="expert" onclick="SDK.setDifficulty('expert')">专家</button>
+            </div>
+            <div class="game-info">
+                <div class="info-item">
+                    <span class="info-icon">⏱️</span>
+                    <span id="sdk-timer">000</span>
+                </div>
+            </div>
+            <div class="record-display" id="sdk-record-display">🏆 最短：—</div>
+            <button class="restart-btn" onclick="SDK.restart()">🔄 重新开始</button>
+        </div>
+
+        <div class="game-area">
+            <div class="sudoku-board" id="sudoku-board"></div>
+            <div class="sudoku-candidates" id="sdk-candidates">
+                <button class="cand-mode-btn" id="sdk-cand-mode" onclick="SDK.toggleCandidateMode()">✏️ 候选</button>
+                <button class="cand-btn" data-d="1" onclick="SDK.candInput(1)">1</button>
+                <button class="cand-btn" data-d="2" onclick="SDK.candInput(2)">2</button>
+                <button class="cand-btn" data-d="3" onclick="SDK.candInput(3)">3</button>
+                <button class="cand-btn" data-d="4" onclick="SDK.candInput(4)">4</button>
+                <button class="cand-btn" data-d="5" onclick="SDK.candInput(5)">5</button>
+                <button class="cand-btn" data-d="6" onclick="SDK.candInput(6)">6</button>
+                <button class="cand-btn" data-d="7" onclick="SDK.candInput(7)">7</button>
+                <button class="cand-btn" data-d="8" onclick="SDK.candInput(8)">8</button>
+                <button class="cand-btn" data-d="9" onclick="SDK.candInput(9)">9</button>
+                <button class="cand-btn erase" onclick="SDK.candInput(0)">⌫</button>
+            </div>
+            <div class="result-card" id="sdk-result-card" hidden></div>
+        </div>
+
+        <div class="status-message" id="sdk-status"></div>
+        <div class="storage-note" id="sdk-storage-note" hidden>⚠️ 当前浏览器禁用了本地存储，最短记录仅本次会话有效。</div>
+    </div>
+
+    <div id="tetris-app" class="game-container" hidden>
+        <div class="controls">
+            <div class="game-info">
+                <div class="info-item">
+                    <span class="info-icon">🏆</span>
+                    <span id="tetris-record-display">最高分：—</span>
+                </div>
+            </div>
+            <button class="restart-btn" onclick="TET.restart()">🔄 重新开始</button>
+        </div>
+        <div class="tetris-area">
+            <canvas id="tetris-canvas" class="tetris-canvas"></canvas>
+            <div class="tetris-side">
+                <div class="tetris-stat">分数 <b id="tetris-score">0</b></div>
+                <div class="tetris-stat">行数 <b id="tetris-lines">0</b></div>
+                <div class="tetris-stat">等级 <b id="tetris-level">1</b></div>
+                <div class="tetris-next-wrap">下一个
+                    <div class="tetris-next-box"><canvas id="tetris-next" class="tetris-next"></canvas></div>
+                </div>
+                <div class="tetris-actions">
+                    <button class="tet-btn" onclick="TET.moveLeft()">←</button>
+                    <button class="tet-btn" onclick="TET.moveRight()">→</button>
+                    <button class="tet-btn" onclick="TET.rotate()">↻</button>
+                    <button class="tet-btn" onclick="TET.moveDown()">↓</button>
+                    <button class="tet-btn" onclick="TET.hardDrop()">⤓</button>
+                    <button class="tet-btn" onclick="TET.togglePause()">⏸</button>
+                </div>
+                <div class="tetris-status" id="tetris-status"></div>
+            </div>
+            <div class="result-card" id="tetris-result-card" hidden></div>
+        </div>
+        <div class="storage-note" id="tetris-storage-note" hidden>⚠️ 当前浏览器禁用了本地存储，最高记录仅本次会话有效。</div>
+    </div>
+
+    <div class="instructions" id="instructions" hidden>
+        <div class="instructions-modal">
+            <div class="instructions-header">
+                <h3>游戏说明</h3>
+                <button class="instructions-close" onclick="closeHelp()" aria-label="关闭">✕</button>
+            </div>
+            <div class="instructions-body" id="help-ms">
+                <p>🖱️ <span class="key">左键</span> 点击揭开格子（首点必安全）</p>
+                <p>🚩 <span class="key">右键</span> 标记/取消标记地雷</p>
+                <p>💡 <span class="key">双击数字</span> 当周围旗帜数=数字时，自动弹开其余格子</p>
+                <p>🔍 找出所有非地雷格子即可获胜</p>
+                <p>🧮 数字表示其周围 8 个格子中的地雷数量</p>
+                <p>🏆 关闭「辅助插旗」后通关，最短用时才计入纪录榜</p>
+            </div>
+            <div class="instructions-body" id="help-sudoku" hidden>
+                <p>🖱️ <span class="key">点击格子</span> 选中，右侧面板即唯一输入区</p>
+                <p>🔢 右侧 1-9 按钮：<b>候选关</b>时点击=正式填入数字；<b>候选开</b>时点击=切换该格候选（高亮显示，用于推理）</p>
+                <p>✏️ <span class="key">「✏️ 候选」开关</span> 切换上面两种模式；⌫ 清除当前格（数字或候选）</p>
+                <p>🔗 选中一格后，棋盘上<b>相同数字</b>会联动高亮</p>
+                <p>⚠️ 与同行/列/宫重复的填入会<b>标红</b>，请修正</p>
+                <p>🎯 目标：每行、每列、每个 3×3 宫都恰好填入 1-9 且不重复</p>
+                <p>🏆 填满且无误即胜利，最短用时自动计入对应难度纪录榜</p>
+            </div>
+            <div class="instructions-body" id="help-tetris" hidden>
+                <p>🎮 <span class="key">← →</span> 左右移动方块</p>
+                <p>🔄 <span class="key">↑ / X</span> 旋转方块</p>
+                <p>⬇️ <span class="key">↓</span> 软降（加速下落，加分）</p>
+                <p>⏬ <span class="key">空格</span> 硬降（直接落底）</p>
+                <p>⏸️ <span class="key">P</span> 暂停 / 继续</p>
+                <p>📱 也可用屏幕上的 ← → ↻ ↓ ⤓ ⏸ 按钮操作</p>
+                <p>🧱 方块落地后整行被填满即消除并得分；一次消 1/2/3/4 行，得分 100/300/500/800 × 等级</p>
+                <p>📈 每消 10 行升 1 级，下落自动加速</p>
+                <p>💀 新方块在顶部无法生成（堆顶溢出）即游戏结束</p>
+                <p>🏆 最终分数越高越好，破纪录可冠军留名</p>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="fx-canvas" class="fx-canvas" hidden></canvas>
+    <div id="lose-overlay" class="lose-overlay" hidden></div>
+    <div id="toast" class="toast"></div>
+
+    <script>
+        /* ============================================================
+           音频子系统（针对 Linux/UOS 低延迟优化）
+           1) 首个用户手势即创建 + resume AudioContext，并做静音预热
+           2) latencyHint:'interactive' 请求最小缓冲
+           3) 爆炸噪声缓冲区预生成一次，播放时不再实时计算
+           4) 调用点一律"先出声、后改 DOM"
+           ============================================================ */
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        let audioCtx = null;
+        let masterGain = null;
+        let noiseBuffer = null;
+        let soundEnabled = true;
+
+        function initAudio() {
+            if (!AudioCtx) return null;
+            if (audioCtx) {
+                if (audioCtx.state === 'suspended') audioCtx.resume();
+                return audioCtx;
+            }
+            try {
+                audioCtx = new AudioCtx({ latencyHint: 'interactive' });
+            } catch (e) {
+                try { audioCtx = new AudioCtx(); } catch (e2) { return null; }
+            }
+
+            masterGain = audioCtx.createGain();
+            masterGain.gain.value = 0.9;
+            masterGain.connect(audioCtx.destination);
+
+            // 预生成 0.5s 爆炸噪声
+            const len = Math.floor(audioCtx.sampleRate * 0.5);
+            noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+            const data = noiseBuffer.getChannelData(0);
+            for (let i = 0; i < len; i++) {
+                const k = 1 - i / len;
+                data[i] = (Math.random() * 2 - 1) * k * k;
+            }
+
+            // 静音预热：跑通一次输出链路
+            try {
+                const warm = audioCtx.createBufferSource();
+                warm.buffer = audioCtx.createBuffer(1, 1, audioCtx.sampleRate);
+                warm.connect(masterGain);
+                warm.start(0);
+            } catch (e) { /* ignore */ }
+
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            return audioCtx;
+        }
+
+        // 任何一次指针/键盘操作都尝试解锁或恢复音频上下文（命中后开销极小）
+        window.addEventListener('pointerdown', initAudio, true);
+        window.addEventListener('keydown', initAudio, true);
+
+        function playFlagSound() {
+            if (!soundEnabled) return;
+            const ctx = initAudio();
+            if (!ctx) return;
+            const t = ctx.currentTime;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.connect(gain);
+            gain.connect(masterGain);
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(800, t);
+            osc.frequency.exponentialRampToValueAtTime(1200, t + 0.05);
+            gain.gain.setValueAtTime(0.3, t);
+            gain.gain.exponentialRampToValueAtTime(0.01, t + 0.1);
+            osc.start(t);
+            osc.stop(t + 0.12);
+        }
+
+        function playExplosionSound() {
+            if (!soundEnabled) return;
+            const ctx = initAudio();
+            if (!ctx || !noiseBuffer) return;
+            const t = ctx.currentTime;
+            const source = ctx.createBufferSource();
+            source.buffer = noiseBuffer;
+            const gain = ctx.createGain();
+            gain.gain.setValueAtTime(0.5, t);
+            gain.gain.exponentialRampToValueAtTime(0.01, t + 0.5);
+            source.connect(gain);
+            gain.connect(masterGain);
+            source.start(t);
+        }
+
+        function playWinSound() {
+            if (!soundEnabled) return;
+            const ctx = initAudio();
+            if (!ctx) return;
+            const t0 = ctx.currentTime;
+            const notes = [523, 659, 784, 1047];
+            for (let i = 0; i < notes.length; i++) {
+                const t = t0 + i * 0.15;
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain);
+                gain.connect(masterGain);
+                osc.type = 'sine';
+                osc.frequency.value = notes[i];
+                gain.gain.setValueAtTime(0.3, t);
+                gain.gain.exponentialRampToValueAtTime(0.01, t + 0.3);
+                osc.start(t);
+                osc.stop(t + 0.32);
+            }
+        }
+
+        function playLineSound() {
+            if (!soundEnabled) return;
+            const ctx = initAudio();
+            if (!ctx) return;
+            const t = ctx.currentTime;
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.connect(gain);
+            gain.connect(masterGain);
+            osc.type = 'square';
+            osc.frequency.setValueAtTime(660, t);
+            osc.frequency.exponentialRampToValueAtTime(990, t + 0.08);
+            gain.gain.setValueAtTime(0.22, t);
+            gain.gain.exponentialRampToValueAtTime(0.01, t + 0.15);
+            osc.start(t);
+            osc.stop(t + 0.17);
+        }
+
+        /* ============================================================
+           游戏核心（性能重写要点）
+           - 扁平 TypedArray 存棋盘，替代二维数组
+           - 渲染一次缓存全部格子 DOM 引用，杜绝 querySelector 属性选择器扫描
+           - 事件委托：整盘 3 个监听器，替代 480×3 个
+           - 洪水填充改迭代栈，避免深递归
+           - autoFlagMines 只扫描"已揭开的数字格"清单，且每次操作只调用一次
+           - 地雷延迟到首点（首点必安全）后再布置
+           ============================================================ */
+        const difficulties = {
+            easy: { rows: 9, cols: 9, mines: 10 },
+            medium: { rows: 16, cols: 16, mines: 40 },
+            hard: { rows: 16, cols: 30, mines: 99 }
+        };
+
+        // 星级阈值（毫秒）：[3星, 2星]，其余为 1 星
+        const STAR_THRESHOLDS = {
+            easy: [30000, 60000],
+            medium: [100000, 200000],
+            hard: [250000, 500000]
+        };
+
+        // 徽章定义
+        const BADGES = [
+            { id: 'first_win', icon: '🥇', name: '首战告捷', desc: '首次通关' },
+            { id: 'lightning', icon: '⚡', name: '闪电手', desc: '简单模式 10 秒内通关' },
+            { id: 'flawless', icon: '🎯', name: '零失误', desc: '全程无一次错误插旗' },
+            { id: 'streak3', icon: '🔥', name: '三连胜', desc: '连续通关 3 局' },
+            { id: 'fearless', icon: '💀', name: '无畏者', desc: '困难模式通关' },
+            { id: 'record', icon: '👑', name: '破纪录者', desc: '刷新任一难度纪录' }
+        ];
+        const BADGE_MAP = {};
+        BADGES.forEach(b => { BADGE_MAP[b.id] = b; });
+
+        let currentDifficulty = 'easy';
+        let currentGame = 'ms';   // 'ms'（扫雷）| 'sudoku'（数独）
+        let sdkDiff = 'easy';     // 数独当前难度
+        let ROWS = 0, COLS = 0, MINES = 0;
+        let board = null;        // Int8Array，-1 表示雷
+        let revealed = null;     // Uint8Array
+        let flagged = null;      // Uint8Array
+        let cellEls = [];        // 扁平缓存的格子 DOM
+        let numberCells = [];    // 已揭开且数字 > 0 的格子索引
+        let revealedCount = 0;
+        let flagCount = 0;
+        let gameOver = false;
+        let gameStarted = false;
+        let startTime = 0;
+        let timerInterval = null;
+        let lastShownSec = -1;
+        let finalMs = 0;         // 本局最终耗时（毫秒）
+        let minesPlaced = false; // 地雷是否已布置（首点后）
+        let misFlagCount = 0;    // 本局错误插旗数（用于"零失误"徽章）
+
+        // 设置项
+        let assistEnabled = true;
+        let fxLevel = 'simple';  // full | simple | off
+
+        // 存储键
+        const REC_KEY = 'minesweeper.records.v1';
+        const FX_KEY = 'minesweeper.fx.v1';
+        const ASSIST_KEY = 'minesweeper.assist.v1';
+        const LASTNAME_KEY = 'minesweeper.lastname.v1';
+
+        function escapeHtml(s) {
+            return String(s).replace(/[&<>"']/g, c => (
+                { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+            ));
+        }
+        let storageOK = true;
+        let records = null;
+
+        const boardEl = document.getElementById('board');
+        const timerEl = document.getElementById('timer');
+        const statusEl = document.getElementById('status');
+        const mineCountEl = document.getElementById('mine-count');
+        const recordDisplayEl = document.getElementById('record-display');
+        const sdkRecordDisplayEl = document.getElementById('sdk-record-display');
+        const tetrisRecordDisplayEl = document.getElementById('tetris-record-display');
+        const resultCardEl = document.getElementById('result-card');
+
+        /* ===================== 存储层（含 file:// 降级） ===================== */
+        function safeGet(key) {
+            try { return localStorage.getItem(key); }
+            catch (e) { storageOK = false; return null; }
+        }
+        function safeSet(key, val) {
+            try { localStorage.setItem(key, val); }
+            catch (e) { storageOK = false; }
+        }
+        function defaultRecords() {
+            return {
+                version: 1,
+                records: {
+                    easy: { bestMs: null, bestName: null, date: null, plays: 0, wins: 0 },
+                    medium: { bestMs: null, bestName: null, date: null, plays: 0, wins: 0 },
+                    hard: { bestMs: null, bestName: null, date: null, plays: 0, wins: 0 }
+                },
+                sudoku: {
+                    easy: { bestMs: null, bestName: null, date: null, plays: 0, wins: 0 },
+                    medium: { bestMs: null, bestName: null, date: null, plays: 0, wins: 0 },
+                    hard: { bestMs: null, bestName: null, date: null, plays: 0, wins: 0 },
+                    expert: { bestMs: null, bestName: null, date: null, plays: 0, wins: 0 }
+                },
+                tetris: {
+                    bestScore: null, bestName: null, bestLines: null,
+                    date: null, plays: 0
+                },
+                badges: {},
+                winStreak: 0
+            };
+        }
+        function normalizeRecords(d) {
+            const base = defaultRecords();
+            if (d && d.records) {
+                for (const k of ['easy', 'medium', 'hard']) {
+                    if (d.records[k]) {
+                        const r = d.records[k];
+                        base.records[k] = {
+                            bestMs: (r.bestMs == null) ? null : r.bestMs,
+                            bestName: r.bestName || null,
+                            date: r.date || null,
+                            plays: r.plays || 0,
+                            wins: r.wins || 0
+                        };
+                    }
+                }
+            }
+            if (d && d.sudoku) {
+                for (const k of ['easy', 'medium', 'hard', 'expert']) {
+                    if (d.sudoku[k]) {
+                        const r = d.sudoku[k];
+                        base.sudoku[k] = {
+                            bestMs: (r.bestMs == null) ? null : r.bestMs,
+                            bestName: r.bestName || null,
+                            date: r.date || null,
+                            plays: r.plays || 0,
+                            wins: r.wins || 0
+                        };
+                    }
+                }
+            }
+            if (d && d.tetris) {
+                const t = d.tetris;
+                base.tetris = {
+                    bestScore: (t.bestScore == null) ? null : t.bestScore,
+                    bestName: t.bestName || null,
+                    bestLines: (t.bestLines == null) ? null : t.bestLines,
+                    date: t.date || null,
+                    plays: t.plays || 0
+                };
+            }
+            if (d && d.badges) base.badges = d.badges;
+            base.winStreak = (d && d.winStreak) || 0;
+            return base;
+        }
+        function loadRecords() {
+            const raw = safeGet(REC_KEY);
+            if (raw) {
+                try {
+                    const d = JSON.parse(raw);
+                    if (d && d.records) return normalizeRecords(d);
+                } catch (e) { /* 损坏则回退默认 */ }
+            }
+            return defaultRecords();
+        }
+        function saveRecords() { safeSet(REC_KEY, JSON.stringify(records)); }
+
+        /* ===================== 难度 / 棋盘 ===================== */
+        function setDifficulty(difficulty) {
+            if (!difficulties[difficulty]) return;
+            currentDifficulty = difficulty;
+            document.querySelectorAll('.difficulty-btn').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.diff === difficulty);
+            });
+            restartGame();
+        }
+
+        function initBoard() {
+            const cfg = difficulties[currentDifficulty];
+            ROWS = cfg.rows; COLS = cfg.cols; MINES = cfg.mines;
+            const total = ROWS * COLS;
+
+            board = new Int8Array(total);
+            revealed = new Uint8Array(total);
+            flagged = new Uint8Array(total);
+            numberCells = [];
+            revealedCount = 0;
+            flagCount = 0;
+            gameOver = false;
+            gameStarted = false;
+            lastShownSec = -1;
+            finalMs = 0;
+            minesPlaced = false;
+            misFlagCount = 0;
+
+            if (timerInterval) {
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
+
+            timerEl.textContent = '000';
+            statusEl.textContent = '';
+            statusEl.className = 'status-message';
+            mineCountEl.textContent = MINES;
+
+            hideResultCard();
+            renderBoard();
+            updateBestDisplay();
+        }
+
+        // 首点后布置地雷，保证首点格及其 8 邻格安全
+        function placeMinesSafe(row, col) {
+            const total = ROWS * COLS;
+            const safe = new Set();
+            for (let dr = -1; dr <= 1; dr++) {
+                const nr = row + dr;
+                if (nr < 0 || nr >= ROWS) continue;
+                for (let dc = -1; dc <= 1; dc++) {
+                    const nc = col + dc;
+                    if (nc < 0 || nc >= COLS) continue;
+                    safe.add(nr * COLS + nc);
+                }
+            }
+
+            // 候选池（排除安全区），部分洗牌取前 MINES 个
+            const cand = [];
+            for (let i = 0; i < total; i++) if (!safe.has(i)) cand.push(i);
+            for (let i = 0; i < MINES; i++) {
+                const j = i + Math.floor(Math.random() * (cand.length - i));
+                const t = cand[i]; cand[i] = cand[j]; cand[j] = t;
+                board[cand[i]] = -1;
+            }
+
+            // 计数：只从雷向邻格 +1，复杂度 O(雷数×8)
+            for (let k = 0; k < MINES; k++) {
+                const m = cand[k];
+                const r = (m / COLS) | 0, c = m % COLS;
+                for (let dr = -1; dr <= 1; dr++) {
+                    const nr = r + dr;
+                    if (nr < 0 || nr >= ROWS) continue;
+                    for (let dc = -1; dc <= 1; dc++) {
+                        const nc = c + dc;
+                        if (nc < 0 || nc >= COLS) continue;
+                        const ni = nr * COLS + nc;
+                        if (board[ni] !== -1) board[ni]++;
+                    }
+                }
+            }
+
+            minesPlaced = true;
+        }
+
+        function renderBoard() {
+            boardEl.style.gridTemplateColumns = `repeat(${COLS}, 40px)`;
+            boardEl.textContent = '';
+
+            const frag = document.createDocumentFragment();
+            cellEls = new Array(ROWS * COLS);
+
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    const cell = document.createElement('button');
+                    cell.className = 'cell hidden';
+                    cell.type = 'button';
+                    cell.dataset.row = r;
+                    cell.dataset.col = c;
+                    cellEls[r * COLS + c] = cell;
+                    frag.appendChild(cell);
+                }
+            }
+            boardEl.appendChild(frag);
+        }
+
+        // 事件委托：整盘只挂 3 个监听器，且只绑定一次
+        boardEl.addEventListener('click', (e) => {
+            const t = e.target.closest('.cell');
+            if (t) handleLeftClick(+t.dataset.row, +t.dataset.col);
+        });
+        boardEl.addEventListener('dblclick', (e) => {
+            const t = e.target.closest('.cell');
+            if (t) handleDoubleClick(+t.dataset.row, +t.dataset.col);
+        });
+        boardEl.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            const t = e.target.closest('.cell');
+            if (t) handleRightClick(+t.dataset.row, +t.dataset.col);
+        });
+
+        function handleLeftClick(row, col) {
+            const i = row * COLS + col;
+            if (gameOver || flagged[i]) return;
+
+            // 首点必安全：在此刻才布置地雷
+            if (!minesPlaced) {
+                placeMinesSafe(row, col);
+                ensureStarted();
+            }
+
+            if (board[i] === -1) {
+                loseGame(i);
+                return;
+            }
+
+            openFrom(row, col);
+            if (assistEnabled) autoFlagMines();
+            checkWin();
+        }
+
+        function handleRightClick(row, col) {
+            const i = row * COLS + col;
+            if (gameOver || revealed[i]) return;
+
+            playFlagSound();   // 先出声，再改 DOM，消除感知延迟
+
+            if (flagged[i]) {
+                flagged[i] = 0;
+                flagCount--;
+                cellEls[i].classList.remove('flagged');
+            } else {
+                flagged[i] = 1;
+                flagCount++;
+                cellEls[i].classList.add('flagged');
+                // 错误插旗（仅统计已布雷后、插在安全格上的旗）
+                if (minesPlaced && board[i] !== -1) misFlagCount++;
+            }
+
+            if (assistEnabled) autoFlagMines();
+            updateMineCount();
+        }
+
+        function handleDoubleClick(row, col) {
+            const i = row * COLS + col;
+            if (gameOver || !revealed[i] || board[i] <= 0) return;
+
+            let around = 0;
+            for (let dr = -1; dr <= 1; dr++) {
+                const nr = row + dr;
+                if (nr < 0 || nr >= ROWS) continue;
+                for (let dc = -1; dc <= 1; dc++) {
+                    const nc = col + dc;
+                    if (nc < 0 || nc >= COLS) continue;
+                    if (flagged[nr * COLS + nc]) around++;
+                }
+            }
+            if (around !== board[i]) return;
+
+            for (let dr = -1; dr <= 1; dr++) {
+                const nr = row + dr;
+                if (nr < 0 || nr >= ROWS) continue;
+                for (let dc = -1; dc <= 1; dc++) {
+                    const nc = col + dc;
+                    if (nc < 0 || nc >= COLS) continue;
+                    const ni = nr * COLS + nc;
+                    if (revealed[ni] || flagged[ni]) continue;
+                    if (board[ni] === -1) {
+                        loseGame(ni);
+                        return;
+                    }
+                    openFrom(nr, nc);
+                }
+            }
+
+            if (assistEnabled) autoFlagMines();
+            checkWin();
+        }
+
+        function ensureStarted() {
+            if (!gameStarted) {
+                gameStarted = true;
+                startTimer();
+            }
+        }
+
+        // 单格揭开（只写 DOM，不做任何全盘扫描）
+        function openCell(i) {
+            revealed[i] = 1;
+            revealedCount++;
+            const el = cellEls[i];
+            el.classList.remove('hidden');
+            el.classList.add('revealed');
+            const v = board[i];
+            if (v > 0) {
+                el.textContent = v;
+                el.dataset.number = v;
+                numberCells.push(i);
+            }
+        }
+
+        // 迭代式洪水填充，替代递归，避免深栈与重复调用
+        function openFrom(row, col) {
+            const start = row * COLS + col;
+            if (revealed[start] || flagged[start]) return;
+
+            const stack = [start];
+            while (stack.length) {
+                const i = stack.pop();
+                if (revealed[i] || flagged[i]) continue;
+                openCell(i);
+                if (board[i] !== 0) continue;
+
+                const r = (i / COLS) | 0, c = i % COLS;
+                for (let dr = -1; dr <= 1; dr++) {
+                    const nr = r + dr;
+                    if (nr < 0 || nr >= ROWS) continue;
+                    for (let dc = -1; dc <= 1; dc++) {
+                        const nc = c + dc;
+                        if (nc < 0 || nc >= COLS) continue;
+                        const ni = nr * COLS + nc;
+                        if (!revealed[ni] && !flagged[ni]) stack.push(ni);
+                    }
+                }
+            }
+        }
+
+        function loseGame(boomIndex) {
+            gameOver = true;
+            stopTimer();
+            playExplosionSound();   // 先出声
+
+            for (let i = 0; i < board.length; i++) {
+                if (board[i] !== -1) continue;
+                const el = cellEls[i];
+                el.classList.remove('hidden', 'flagged');
+                el.classList.add('revealed', 'mine');
+                el.textContent = '💣';
+            }
+            if (boomIndex != null && cellEls[boomIndex]) {
+                cellEls[boomIndex].classList.add('boom');  // 只让被踩中的雷做动画
+            }
+            statusEl.textContent = '💥 游戏结束！';
+            statusEl.className = 'status-message lose';
+            updateMineCount();
+
+            // 连胜清零
+            records.winStreak = 0;
+            saveRecords();
+
+            loseFlash();
+        }
+
+        /* 自动插旗推理：只遍历"已揭开的数字格"清单；
+           已推理完毕的格子从清单中剔除，避免重复扫描全盘 */
+        function autoFlagMines() {
+            let changed = true;
+            while (changed) {
+                changed = false;
+                let w = 0;
+                for (let k = 0; k < numberCells.length; k++) {
+                    const i = numberCells[k];
+                    const need = board[i];
+                    const r = (i / COLS) | 0, c = i % COLS;
+
+                    let hidden = 0, marked = 0;
+                    const pending = [];
+                    for (let dr = -1; dr <= 1; dr++) {
+                        const nr = r + dr;
+                        if (nr < 0 || nr >= ROWS) continue;
+                        for (let dc = -1; dc <= 1; dc++) {
+                            const nc = c + dc;
+                            if (nc < 0 || nc >= COLS) continue;
+                            const ni = nr * COLS + nc;
+                            if (revealed[ni]) continue;
+                            hidden++;
+                            if (flagged[ni]) marked++;
+                            else pending.push(ni);
+                        }
+                    }
+
+                    if (hidden > 0 && hidden === need && marked < need) {
+                        for (let p = 0; p < pending.length; p++) {
+                            const ni = pending[p];
+                            flagged[ni] = 1;
+                            flagCount++;
+                            cellEls[ni].classList.add('flagged');
+                            changed = true;
+                        }
+                        numberCells[w++] = i;      // 本轮有动作，保留待下轮复查
+                    } else if (hidden > marked) {
+                        numberCells[w++] = i;      // 仍有未知邻格，保留
+                    }
+                    // 邻格已全部确定 → 丢弃，不再参与后续扫描
+                }
+                numberCells.length = w;
+            }
+            updateMineCount();
+        }
+
+        function checkWin() {
+            if (gameOver) return;
+            if (revealedCount !== ROWS * COLS - MINES) return;
+
+            gameOver = true;
+            stopTimer();
+            playWinSound();   // 先出声
+
+            for (let i = 0; i < board.length; i++) {
+                if (board[i] === -1 && !flagged[i]) {
+                    flagged[i] = 1;
+                    flagCount++;
+                    const el = cellEls[i];
+                    el.dataset.mine = 'true';
+                    el.classList.add('flagged');
+                }
+            }
+            updateMineCount();
+
+            statusEl.textContent = '🎉 恭喜你赢了！';
+            statusEl.className = 'status-message win';
+
+            onWin();
+        }
+
+        function updateMineCount() {
+            mineCountEl.textContent = MINES - flagCount;
+        }
+
+        /* 计时改为基于时间戳，setInterval 只负责刷新显示 */
+        function startTimer() {
+            startTime = Date.now();
+            lastShownSec = -1;
+            timerInterval = setInterval(() => {
+                const sec = Math.floor((Date.now() - startTime) / 1000);
+                if (sec !== lastShownSec) {
+                    lastShownSec = sec;
+                    timerEl.textContent = Math.min(sec, 999).toString().padStart(3, '0');
+                }
+            }, 200);
+        }
+
+        function stopTimer() {
+            if (timerInterval) {
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
+            finalMs = gameStarted ? Date.now() - startTime : 0;
+            return finalMs;
+        }
+
+        /* ===================== 记录 / 奖励 / 特效 ===================== */
+        function formatBest(ms) {
+            const s = ms / 1000;
+            if (s < 60) return s.toFixed(1) + 's';
+            const m = Math.floor(s / 60);
+            const r = (s - m * 60).toFixed(1);
+            return m + '分' + r + '秒';
+        }
+
+        function curRec() {
+            return currentGame === 'sudoku' ? records.sudoku[sdkDiff] : records.records[currentDifficulty];
+        }
+
+        function updateBestDisplay() {
+            if (currentGame === 'tetris') {
+                const rec = records.tetris;
+                const el = tetrisRecordDisplayEl;
+                const scoreText = (rec.bestScore == null) ? '—' : rec.bestScore;
+                const nameText = rec.bestName
+                    ? '<span class="rd-name">' + escapeHtml(rec.bestName) + '</span>'
+                    : '—';
+                el.innerHTML = '🏆 最高分：' + scoreText + ' · ' + nameText;
+                return;
+            }
+            const rec = curRec();
+            const el = (currentGame === 'sudoku') ? sdkRecordDisplayEl : recordDisplayEl;
+            const msText = (rec.bestMs == null) ? '—' : formatBest(rec.bestMs);
+            const nameText = rec.bestName
+                ? '<span class="rd-name">' + escapeHtml(rec.bestName) + '</span>'
+                : '—';
+            el.innerHTML = '🏆 最短：' + msText + ' · ' + nameText;
+        }
+
+        function computeStars(diff, ms) {
+            const t = STAR_THRESHOLDS[diff];
+            if (ms <= t[0]) return 3;
+            if (ms <= t[1]) return 2;
+            return 1;
+        }
+
+        function unlockBadge(id) {
+            if (records.badges[id]) return false;
+            records.badges[id] = new Date().toISOString();
+            return true;
+        }
+
+        function onWin() {
+            const ms = finalMs;
+            const rec = records.records[currentDifficulty];
+            rec.plays++;
+            rec.wins++;
+
+            const stars = computeStars(currentDifficulty, ms);
+
+            // 最短纪录仅在"辅助插旗关闭"时才更新（保证榜单公平）
+            let isRecord = false;
+            if (!assistEnabled && (rec.bestMs == null || ms < rec.bestMs)) {
+                rec.bestMs = ms;
+                rec.date = new Date().toISOString();
+                rec.bestName = safeGet(LASTNAME_KEY) || '无名玩家';
+                isRecord = true;
+            }
+
+            // 徽章解锁
+            const newBadges = [];
+            if (unlockBadge('first_win')) newBadges.push('first_win');
+            if (currentDifficulty === 'hard' && unlockBadge('fearless')) newBadges.push('fearless');
+            if (currentDifficulty === 'easy' && ms <= 10000 && unlockBadge('lightning')) newBadges.push('lightning');
+            if (misFlagCount === 0 && unlockBadge('flawless')) newBadges.push('flawless');
+            records.winStreak = (records.winStreak || 0) + 1;
+            if (records.winStreak >= 3 && unlockBadge('streak3')) newBadges.push('streak3');
+            if (isRecord && unlockBadge('record')) newBadges.push('record');
+
+            saveRecords();
+            updateBestDisplay();
+            showResultCard(ms, stars, isRecord, newBadges);
+            playWinEffects(isRecord);
+        }
+
+        function showResultCard(ms, stars, isRecord, newBadges) {
+            const starStr = '⭐'.repeat(stars) + '☆'.repeat(3 - stars);
+            const best = records.records[currentDifficulty].bestMs;
+            let html = '<div class="rc-head">🎉 通关！</div>';
+            html += '<div class="rc-row">本局用时：<b>' + formatBest(ms) + '</b></div>';
+            html += '<div class="rc-row">历史最佳：<b>' + (best == null ? '—' : formatBest(best)) + '</b>'
+                + (isRecord ? ' <span class="rc-newrec">🏆 新纪录!</span>' : '') + '</div>';
+            html += '<div class="rc-stars">' + starStr + '</div>';
+            if (isRecord) {
+                const lastName = safeGet(LASTNAME_KEY) || '';
+                html += '<div class="rc-name">冠军留名：<input id="rc-name" class="rc-input" maxlength="12" value="' + escapeHtml(lastName) + '">'
+                    + '<button class="rc-save" onclick="saveChampionName()">保存</button></div>';
+            }
+            if (assistEnabled) {
+                html += '<div class="rc-note">（辅助模式已开启，本局不计入最短纪录；关闭「辅助插旗」再战可上榜）</div>';
+            }
+            if (newBadges && newBadges.length) {
+                html += '<div class="rc-badges">新徽章：'
+                    + newBadges.map(id => {
+                        const b = BADGE_MAP[id];
+                        return '<span class="badge" title="' + b.name + '：' + b.desc + '">' + b.icon + '</span>';
+                    }).join('') + '</div>';
+            }
+            html += '<button class="rc-close" onclick="hideResultCard()">收起</button>';
+            resultCardEl.innerHTML = html;
+            resultCardEl.hidden = false;
+        }
+
+        function hideResultCard() {
+            resultCardEl.hidden = true;
+            resultCardEl.innerHTML = '';
+        }
+
+        function saveChampionName() {
+            const inp = document.getElementById('rc-name');
+            if (!inp) return;
+            const nm = (inp.value.trim() || '无名玩家').slice(0, 12);
+            const rec = records.records[currentDifficulty];
+            rec.bestName = nm;
+            safeSet(LASTNAME_KEY, nm);
+            saveRecords();
+            updateBestDisplay();
+            showToast('已记录冠军：' + nm);
+        }
+
+        function effectiveFx() {
+            if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 'off';
+            return fxLevel;
+        }
+
+        function playWinEffects(isRecord) {
+            const lvl = effectiveFx();
+            if (lvl === 'off') return;
+            rippleBoard();
+            if (isRecord) goldFlash();
+            confetti(lvl === 'full' ? 80 : 30);
+        }
+
+        function rippleBoard() {
+            const cx = (COLS - 1) / 2, cy = (ROWS - 1) / 2;
+            for (let i = 0; i < cellEls.length; i++) {
+                if (!revealed[i]) continue;
+                const r = (i / COLS) | 0, c = i % COLS;
+                const d = Math.abs(r - cy) + Math.abs(c - cx);
+                const el = cellEls[i];
+                el.style.animationDelay = (d * 12) + 'ms';
+                el.classList.add('win-pulse');
+            }
+            setTimeout(() => {
+                for (const el of cellEls) {
+                    el.classList.remove('win-pulse');
+                    el.style.animationDelay = '';
+                }
+            }, 900);
+        }
+
+        function goldFlash(el) {
+            el = el || recordDisplayEl;
+            el.classList.add('gold-flash');
+            setTimeout(() => el.classList.remove('gold-flash'), 1200);
+        }
+
+        function confetti(count) {
+            const canvas = document.getElementById('fx-canvas');
+            canvas.hidden = false;
+            const ctx = canvas.getContext('2d');
+            const W = canvas.width = window.innerWidth;
+            const H = canvas.height = window.innerHeight;
+            const colors = ['#ff6b6b', '#feca57', '#48dbfb', '#1dd1a1', '#ff9ff3', '#54a0ff'];
+            const parts = [];
+            for (let i = 0; i < count; i++) {
+                parts.push({
+                    x: W / 2 + (Math.random() - 0.5) * W * 0.4,
+                    y: H * 0.35 + (Math.random() - 0.5) * 40,
+                    vx: (Math.random() - 0.5) * 6,
+                    vy: Math.random() * -8 - 2,
+                    g: 0.18 + Math.random() * 0.1,
+                    size: 5 + Math.random() * 6,
+                    color: colors[(Math.random() * colors.length) | 0],
+                    rot: Math.random() * Math.PI,
+                    vr: (Math.random() - 0.5) * 0.3
+                });
+            }
+            const start = performance.now();
+            const dur = 2500;
+            function frame(now) {
+                const t = now - start;
+                ctx.clearRect(0, 0, W, H);
+                let alive = false;
+                for (const p of parts) {
+                    p.vy += p.g;
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    p.rot += p.vr;
+                    if (p.y < H + 20) alive = true;
+                    ctx.save();
+                    ctx.translate(p.x, p.y);
+                    ctx.rotate(p.rot);
+                    ctx.fillStyle = p.color;
+                    ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size);
+                    ctx.restore();
+                }
+                if (t < dur && alive) requestAnimationFrame(frame);
+                else { ctx.clearRect(0, 0, W, H); canvas.hidden = true; }
+            }
+            requestAnimationFrame(frame);
+        }
+
+        function loseFlash() {
+            if (effectiveFx() === 'off') return;
+            const ov = document.getElementById('lose-overlay');
+            ov.hidden = false;
+            requestAnimationFrame(() => ov.classList.add('show'));
+            setTimeout(() => {
+                ov.classList.remove('show');
+                setTimeout(() => { ov.hidden = true; }, 200);
+            }, 350);
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const t = document.getElementById('toast');
+            t.textContent = msg;
+            t.classList.add('show');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+        }
+
+        /* 记录导入 / 导出 / 重置功能已移除：工具栏改为直接展示各难度最短用时与姓名 */
+
+        function restartGame() {
+            initBoard();
+        }
+
+        function toggleTheme() {
+            document.body.classList.toggle('light-theme');
+            const btn = document.querySelector('.theme-toggle');
+            btn.textContent = document.body.classList.contains('light-theme')
+                ? '🌙 切换主题'
+                : '☀️ 切换主题';
+            if (currentGame === 'tetris' && typeof TET !== 'undefined') TET.draw();
+        }
+
+        /* 游戏说明弹窗：按当前游戏展示对应规则 */
+        function openHelp() {
+            const show = currentGame;
+            document.getElementById('help-ms').hidden = (show !== 'ms');
+            document.getElementById('help-sudoku').hidden = (show !== 'sudoku');
+            document.getElementById('help-tetris').hidden = (show !== 'tetris');
+            document.getElementById('instructions').hidden = false;
+        }
+
+        function closeHelp() {
+            document.getElementById('instructions').hidden = true;
+        }
+
+        // 点击遮罩空白处关闭弹窗
+        document.getElementById('instructions').addEventListener('click', (e) => {
+            if (e.target.id === 'instructions') closeHelp();
+        });
+
+        /* ============================================================
+           数独游戏模块（独立命名空间，复用主题/音频/存储/特效）
+           - 算法生成完整解盘 → 挖洞 → 唯一解校验 → 超时降级
+           - 增强交互：选格、键盘+屏幕数字键盘、铅笔、冲突高亮、同数联动
+           - 分难度最短用时纪录（无辅助开关，直接计）
+           ============================================================ */
+        const SDK = (function () {
+            const DIFF_CLUES = { easy: 40, medium: 33, hard: 28, expert: 24 };
+            const STAR = { easy: [120000, 300000], medium: [300000, 600000], hard: [600000, 1200000], expert: [900000, 1800000] };
+
+            let diff = 'easy';
+            let solution = [];
+            let given = [];
+            let userVal = [];
+            let pencil = [];
+            let cellEls = [];
+            let selected = -1;
+            let candMode = false;
+            let started = false;
+            let gameOver = false;
+            let startTime = 0;
+            let timerInterval = null;
+            let lastSec = -1;
+            let finalMs = 0;
+            let initialized = false;
+
+            const boardEl = document.getElementById('sudoku-board');
+            const timerEl = document.getElementById('sdk-timer');
+            const statusEl = document.getElementById('sdk-status');
+            const resultCardEl = document.getElementById('sdk-result-card');
+            const candModeBtn = document.getElementById('sdk-cand-mode');
+            const candBtns = Array.from(document.querySelectorAll('#sdk-candidates .cand-btn'));
+
+            function shuffle(a) {
+                for (let i = a.length - 1; i > 0; i--) {
+                    const j = (Math.random() * (i + 1)) | 0;
+                    const t = a[i]; a[i] = a[j]; a[j] = t;
+                }
+                return a;
+            }
+
+            function generateFull() {
+                const g = Array.from({ length: 9 }, () => new Array(9).fill(0));
+                function canPlace(r, c, v) {
+                    for (let i = 0; i < 9; i++) {
+                        if (g[r][i] === v || g[i][c] === v) return false;
+                    }
+                    const br = r - r % 3, bc = c - c % 3;
+                    for (let i = 0; i < 3; i++)
+                        for (let j = 0; j < 3; j++)
+                            if (g[br + i][bc + j] === v) return false;
+                    return true;
+                }
+                function fill(pos) {
+                    if (pos === 81) return true;
+                    const r = (pos / 9) | 0, c = pos % 9;
+                    const nums = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+                    for (const v of nums) {
+                        if (canPlace(r, c, v)) {
+                            g[r][c] = v;
+                            if (fill(pos + 1)) return true;
+                            g[r][c] = 0;
+                        }
+                    }
+                    return false;
+                }
+                fill(0);
+                return g;
+            }
+
+            function candidates(grid, r, c) {
+                const used = new Array(10).fill(false);
+                for (let i = 0; i < 9; i++) { used[grid[r][i]] = true; used[grid[i][c]] = true; }
+                const br = r - r % 3, bc = c - c % 3;
+                for (let i = 0; i < 3; i++)
+                    for (let j = 0; j < 3; j++)
+                        used[grid[br + i][bc + j]] = true;
+                const res = [];
+                for (let v = 1; v <= 9; v++) if (!used[v]) res.push(v);
+                return res;
+            }
+
+            function countSolutions(grid, limit) {
+                let best = -1, bestR = -1, bestC = -1;
+                for (let r = 0; r < 9; r++) {
+                    for (let c = 0; c < 9; c++) {
+                        if (grid[r][c] === 0) {
+                            const cand = candidates(grid, r, c);
+                            if (cand.length === 0) return 0;
+                            if (best === -1 || cand.length < best) {
+                                best = cand.length; bestR = r; bestC = c;
+                                if (best === 1) break;
+                            }
+                        }
+                    }
+                    if (best === 1) break;
+                }
+                if (bestR === -1) return 1;
+                const cand = candidates(grid, bestR, bestC);
+                let count = 0;
+                for (const v of cand) {
+                    grid[bestR][bestC] = v;
+                    count += countSolutions(grid, limit);
+                    grid[bestR][bestC] = 0;
+                    if (count >= limit) return count;
+                }
+                return count;
+            }
+
+            function makePuzzle(fullSolution, cluesWanted) {
+                const puzzle = fullSolution.map(row => row.slice());
+                const positions = [];
+                for (let i = 0; i < 81; i++) positions.push(i);
+                shuffle(positions);
+                let clues = 81;
+                const deadline = Date.now() + 900;
+                for (const pos of positions) {
+                    if (clues <= cluesWanted) break;
+                    if (Date.now() > deadline) break;
+                    const r = (pos / 9) | 0, c = pos % 9;
+                    const backup = puzzle[r][c];
+                    if (backup === 0) continue;
+                    puzzle[r][c] = 0;
+                    const test = puzzle.map(row => row.slice());
+                    if (countSolutions(test, 2) !== 1) {
+                        puzzle[r][c] = backup;
+                    } else {
+                        clues--;
+                    }
+                }
+                return puzzle;
+            }
+
+            function render() {
+                boardEl.textContent = '';
+                const frag = document.createDocumentFragment();
+                cellEls = new Array(81);
+                for (let r = 0; r < 9; r++) {
+                    for (let c = 0; c < 9; c++) {
+                        const i = r * 9 + c;
+                        const cell = document.createElement('div');
+                        cell.className = 'scell';
+                        if (c === 2 || c === 5) cell.classList.add('box-right');
+                        if (r === 2 || r === 5) cell.classList.add('box-bottom');
+                        cell.dataset.idx = i;
+                        cellEls[i] = cell;
+                        frag.appendChild(cell);
+                    }
+                }
+                boardEl.appendChild(frag);
+                refreshAll();
+            }
+
+            function refreshAll() {
+                for (let i = 0; i < 81; i++) refreshCell(i);
+                refreshHighlights();
+            }
+
+            function refreshCell(i) {
+                const r = (i / 9) | 0, c = i % 9;
+                const el = cellEls[i];
+                el.classList.remove('given', 'conflict');
+                const pe = el.querySelector('.pencil');
+                if (pe) pe.remove();
+                const v = userVal[r][c];
+                if (v !== 0) {
+                    el.textContent = v;
+                    if (given[r][c]) el.classList.add('given');
+                    else if (isConflict(r, c)) el.classList.add('conflict');
+                } else {
+                    el.textContent = '';
+                    const set = pencil[r][c];
+                    if (set && set.size) {
+                        const p = document.createElement('div');
+                        p.className = 'pencil';
+                        for (let n = 1; n <= 9; n++) {
+                            const span = document.createElement('span');
+                            if (set.has(n)) { span.textContent = n; span.classList.add('on'); }
+                            p.appendChild(span);
+                        }
+                        el.appendChild(p);
+                    }
+                }
+            }
+
+            function isConflict(r, c) {
+                const v = userVal[r][c];
+                if (v === 0) return false;
+                for (let i = 0; i < 9; i++) {
+                    if (i !== c && userVal[r][i] === v) return true;
+                    if (i !== r && userVal[i][c] === v) return true;
+                }
+                const br = r - r % 3, bc = c - c % 3;
+                for (let i = 0; i < 3; i++)
+                    for (let j = 0; j < 3; j++) {
+                        const rr = br + i, cc = bc + j;
+                        if ((rr !== r || cc !== c) && userVal[rr][cc] === v) return true;
+                    }
+                return false;
+            }
+
+            function refreshHighlights() {
+                const selVal = selected >= 0 ? userVal[(selected / 9) | 0][selected % 9] : 0;
+                for (let i = 0; i < 81; i++) {
+                    const el = cellEls[i];
+                    el.classList.remove('selected', 'same-num');
+                    if (i === selected) el.classList.add('selected');
+                    else if (selVal !== 0 && userVal[(i / 9) | 0][i % 9] === selVal) el.classList.add('same-num');
+                }
+            }
+
+            function onCellClick(e) {
+                const t = e.target.closest('.scell');
+                if (!t) return;
+                selected = +t.dataset.idx;
+                refreshHighlights();
+                refreshCandidatePanel();
+                applyHoverHint((selected / 9) | 0, selected % 9);
+            }
+
+            function inputDigit(n) {
+                if (gameOver || selected < 0) return;
+                const r = (selected / 9) | 0, c = selected % 9;
+                if (given[r][c]) return;
+                ensureStarted();
+                if (n === 0) {
+                    userVal[r][c] = 0;
+                    pencil[r][c] = null;
+                } else {
+                    userVal[r][c] = n;
+                    pencil[r][c] = null;
+                }
+                refreshCell(selected);
+                refreshConflicts();
+                refreshHighlights();
+                refreshCandidatePanel();
+                checkWin();
+            }
+
+            function refreshConflicts() {
+                for (let i = 0; i < 81; i++) {
+                    const r = (i / 9) | 0, c = i % 9;
+                    const el = cellEls[i];
+                    if (userVal[r][c] !== 0 && !given[r][c]) {
+                        if (isConflict(r, c)) el.classList.add('conflict');
+                        else el.classList.remove('conflict');
+                    }
+                }
+            }
+
+            function ensureStarted() {
+                if (started) return;
+                started = true;
+                startTime = Date.now();
+                lastSec = -1;
+                timerInterval = setInterval(() => {
+                    const sec = Math.floor((Date.now() - startTime) / 1000);
+                    if (sec !== lastSec) {
+                        lastSec = sec;
+                        timerEl.textContent = Math.min(sec, 999).toString().padStart(3, '0');
+                    }
+                }, 200);
+            }
+
+            function checkWin() {
+                if (gameOver) return;
+                let filled = 0, ok = true;
+                for (let r = 0; r < 9; r++)
+                    for (let c = 0; c < 9; c++) {
+                        const v = userVal[r][c];
+                        if (v === 0) ok = false;
+                        else if (v !== solution[r][c]) ok = false;
+                        if (v !== 0) filled++;
+                    }
+                if (filled === 81 && ok) win();
+            }
+
+            function computeStars(d, ms) {
+                const t = STAR[d];
+                if (ms <= t[0]) return 3;
+                if (ms <= t[1]) return 2;
+                return 1;
+            }
+
+            function win() {
+                gameOver = true;
+                stopTimer();
+                playWinSound();
+                statusEl.textContent = '🎉 数独完成！';
+                statusEl.className = 'status-message win';
+
+                const ms = finalMs;
+                const rec = records.sudoku[diff];
+                rec.plays++;
+                rec.wins++;
+                const stars = computeStars(diff, ms);
+                let isRecord = false;
+                if (rec.bestMs == null || ms < rec.bestMs) {
+                    rec.bestMs = ms;
+                    rec.date = new Date().toISOString();
+                    rec.bestName = safeGet(LASTNAME_KEY) || '无名玩家';
+                    isRecord = true;
+                }
+                saveRecords();
+                updateBestDisplay();
+                showResultCard(ms, stars, isRecord);
+                const lvl = effectiveFx();
+                if (lvl !== 'off') {
+                    confetti(lvl === 'full' ? 80 : 30);
+                    if (isRecord) goldFlash(sdkRecordDisplayEl);
+                }
+            }
+
+            function showResultCard(ms, stars, isRecord) {
+                const starStr = '⭐'.repeat(stars) + '☆'.repeat(3 - stars);
+                const best = records.sudoku[diff].bestMs;
+                let html = '<div class="rc-head">🎉 数独通关！</div>';
+                html += '<div class="rc-row">本局用时：<b>' + formatBest(ms) + '</b></div>';
+                html += '<div class="rc-row">历史最佳：<b>' + (best == null ? '—' : formatBest(best)) + '</b>'
+                    + (isRecord ? ' <span class="rc-newrec">🏆 新纪录!</span>' : '') + '</div>';
+                html += '<div class="rc-stars">' + starStr + '</div>';
+                if (isRecord) {
+                    const lastName = safeGet(LASTNAME_KEY) || '';
+                    html += '<div class="rc-name">冠军留名：<input id="sdk-rc-name" class="rc-input" maxlength="12" value="' + escapeHtml(lastName) + '">'
+                        + '<button class="rc-save" onclick="SDK.saveName()">保存</button></div>';
+                }
+                html += '<button class="rc-close" onclick="SDK.hideCard()">收起</button>';
+                resultCardEl.innerHTML = html;
+                resultCardEl.hidden = false;
+            }
+
+            function hideCard() {
+                resultCardEl.hidden = true;
+                resultCardEl.innerHTML = '';
+            }
+
+            function saveName() {
+                const inp = document.getElementById('sdk-rc-name');
+                if (!inp) return;
+                const nm = (inp.value.trim() || '无名玩家').slice(0, 12);
+                records.sudoku[diff].bestName = nm;
+                safeSet(LASTNAME_KEY, nm);
+                saveRecords();
+                updateBestDisplay();
+                showToast('已记录冠军：' + nm);
+            }
+
+            function toggleCandidateMode() {
+                candMode = !candMode;
+                candModeBtn.classList.toggle('active', candMode);
+                clearHoverHint();
+            }
+
+            function legalCandidates(r, c) {
+                const used = new Set();
+                for (let i = 0; i < 9; i++) {
+                    if (userVal[r][i] !== 0) used.add(userVal[r][i]);
+                    if (userVal[i][c] !== 0) used.add(userVal[i][c]);
+                }
+                const br = r - r % 3, bc = c - c % 3;
+                for (let i = 0; i < 3; i++)
+                    for (let j = 0; j < 3; j++) {
+                        const v = userVal[br + i][bc + j];
+                        if (v !== 0) used.add(v);
+                    }
+                const res = [];
+                for (let n = 1; n <= 9; n++) if (!used.has(n)) res.push(n);
+                return res;
+            }
+
+            function clearHoverHint() {
+                for (const b of candBtns) b.classList.remove('hint');
+            }
+
+            function applyHoverHint(r, c) {
+                clearHoverHint();
+                if (!candMode) return;
+                if (given[r][c] || userVal[r][c] !== 0) return;
+                const legal = legalCandidates(r, c);
+                for (const b of candBtns) {
+                    const d = +b.dataset.d;
+                    if (legal.indexOf(d) !== -1) b.classList.add('hint');
+                }
+            }
+
+            function candInput(n) {
+                if (gameOver || selected < 0) return;
+                if (candMode) {
+                    if (n === 0) {
+                        const r = (selected / 9) | 0, c = selected % 9;
+                        if (given[r][c] || userVal[r][c] !== 0) return;
+                        pencil[r][c] = null;
+                        refreshCandidatePanel();
+                        refreshCell(selected);
+                    } else {
+                        toggleCandidate(n);
+                    }
+                } else {
+                    inputDigit(n);
+                }
+            }
+
+            function refreshCandidatePanel() {
+                const set = selected >= 0 ? (pencil[(selected / 9) | 0][selected % 9] || null) : null;
+                for (const b of candBtns) {
+                    const d = +b.dataset.d;
+                    b.classList.toggle('on', !!(set && set.has(d)));
+                }
+            }
+
+            function toggleCandidate(d) {
+                if (gameOver || selected < 0) return;
+                const r = (selected / 9) | 0, c = selected % 9;
+                if (given[r][c] || userVal[r][c] !== 0) return;
+                ensureStarted();
+                const set = pencil[r][c] || new Set();
+                if (set.has(d)) set.delete(d); else set.add(d);
+                pencil[r][c] = set;
+                refreshCandidatePanel();
+                refreshCell(selected);
+            }
+
+            function stopTimer() {
+                if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+                finalMs = started ? Date.now() - startTime : 0;
+                return finalMs;
+            }
+
+            function setDifficulty(d) {
+                if (!DIFF_CLUES[d]) return;
+                diff = d;
+                sdkDiff = d;
+                document.querySelectorAll('#sdk-diff-sel .difficulty-btn').forEach(b => {
+                    b.classList.toggle('active', b.dataset.sdiff === d);
+                });
+                restart();
+            }
+
+            function restart() {
+                solution = generateFull();
+                const puzzle = makePuzzle(solution, DIFF_CLUES[diff]);
+                given = Array.from({ length: 9 }, () => new Array(9).fill(false));
+                userVal = Array.from({ length: 9 }, () => new Array(9).fill(0));
+                pencil = Array.from({ length: 9 }, () => new Array(9).fill(null));
+                for (let r = 0; r < 9; r++)
+                    for (let c = 0; c < 9; c++)
+                        if (puzzle[r][c] !== 0) { given[r][c] = true; userVal[r][c] = puzzle[r][c]; }
+                selected = -1;
+                gameOver = false;
+                started = false;
+                if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+                timerEl.textContent = '000';
+                statusEl.textContent = '';
+                statusEl.className = 'status-message';
+                hideCard();
+                render();
+                updateBestDisplay();
+                refreshCandidatePanel();
+            }
+
+            function initOnce() {
+                if (initialized) return;
+                boardEl.addEventListener('click', onCellClick);
+                window.addEventListener('keydown', onKey);
+                initialized = true;
+                restart();
+            }
+
+            function moveSelection(key) {
+                if (selected < 0) { selected = 0; refreshHighlights(); return; }
+                let r = (selected / 9) | 0, c = selected % 9;
+                if (key === 'ArrowUp') r = (r + 8) % 9;
+                else if (key === 'ArrowDown') r = (r + 1) % 9;
+                else if (key === 'ArrowLeft') c = (c + 8) % 9;
+                else if (key === 'ArrowRight') c = (c + 1) % 9;
+                selected = r * 9 + c;
+                refreshHighlights();
+                refreshCandidatePanel();
+            }
+
+            function onKey(e) {
+                if (currentGame !== 'sudoku') return;
+                // 正在输入框（如冠军留名）打字时不拦截，避免中文输入法选字/退格被劫持
+                const tag = e.target && e.target.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+                if (e.key >= '1' && e.key <= '9') { candInput(+e.key); e.preventDefault(); }
+                else if (e.key === '0' || e.key === 'Backspace' || e.key === 'Delete') { candInput(0); e.preventDefault(); }
+                else if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') { moveSelection(e.key); e.preventDefault(); }
+            }
+
+            return { setDifficulty, restart, inputDigit, toggleCandidateMode, candInput, toggleCandidate, saveName, hideCard, initOnce };
+        })();
+
+        /* ============================================================
+           俄罗斯方块模块（独立命名空间，复用主题/音频/存储/特效）
+           - Canvas 渲染，requestAnimationFrame + 时间戳累计下落
+           - 7 种标准方块，旋转用矩阵变换
+           - 无限模式 + 等级递增（消行加速）
+           - 键盘 + 屏幕按钮控制
+           - 最高分纪录（records.tetris）+ 破纪录留名
+           ============================================================ */
+        const TET = (function () {
+            const COLS = 10, ROWS = 20, CELL = 28, nextCELL = 22;
+
+            function rotateMatrix(m) {
+                const N = m.length;
+                const nm = [];
+                for (let r = 0; r < N; r++) nm.push(new Array(N).fill(0));
+                for (let r = 0; r < N; r++)
+                    for (let c = 0; c < N; c++)
+                        nm[c][N - 1 - r] = m[r][c];
+                return nm;
+            }
+            function buildRot(base) {
+                const arr = [base];
+                let m = base;
+                for (let i = 1; i < 4; i++) { m = rotateMatrix(m); arr.push(m); }
+                return arr;
+            }
+            const SHAPES = [
+                { color: '#00d2ff', rot: buildRot([[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]]) },
+                { color: '#feca57', rot: buildRot([[1,1],[1,1]]) },
+                { color: '#a55eea', rot: buildRot([[0,1,0],[1,1,1],[0,0,0]]) },
+                { color: '#1dd1a1', rot: buildRot([[0,1,1],[1,1,0],[0,0,0]]) },
+                { color: '#ff6b6b', rot: buildRot([[1,1,0],[0,1,1],[0,0,0]]) },
+                { color: '#4895ef', rot: buildRot([[1,0,0],[1,1,1],[0,0,0]]) },
+                { color: '#ff9f43', rot: buildRot([[0,0,1],[1,1,1],[0,0,0]]) }
+            ];
+
+            const canvas = document.getElementById('tetris-canvas');
+            const nextCanvas = document.getElementById('tetris-next');
+            const scoreEl = document.getElementById('tetris-score');
+            const linesEl = document.getElementById('tetris-lines');
+            const levelEl = document.getElementById('tetris-level');
+            const statusEl = document.getElementById('tetris-status');
+            const resultCardEl = document.getElementById('tetris-result-card');
+
+            let board, score = 0, totalLines = 0, level = 1, cur = null, nextDef = null;
+            let gameOver = false, paused = false, initialized = false, rafId = null, lastDrop = 0;
+            let canvasCtx = null, nextCtx = null, W = 0, H = 0, nextW = 0, nextH = 0;
+
+            function randDef() { return SHAPES[(Math.random() * SHAPES.length) | 0]; }
+            function cloneMatrix(m) { return m.map(row => row.slice()); }
+            function dropInterval() { return Math.max(120, 800 - (level - 1) * 70); }
+
+            function setupCanvas() {
+                const dpr = window.devicePixelRatio || 1;
+                canvas.width = COLS * CELL * dpr;
+                canvas.height = ROWS * CELL * dpr;
+                canvas.style.width = (COLS * CELL) + 'px';
+                canvas.style.height = (ROWS * CELL) + 'px';
+                canvasCtx = canvas.getContext('2d');
+                canvasCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                W = COLS * CELL; H = ROWS * CELL;
+            }
+            function setupNextCanvas() {
+                const dpr = window.devicePixelRatio || 1;
+                nextCanvas.width = 4 * nextCELL * dpr;
+                nextCanvas.height = 4 * nextCELL * dpr;
+                nextCanvas.style.width = (4 * nextCELL) + 'px';
+                nextCanvas.style.height = (4 * nextCELL) + 'px';
+                nextCtx = nextCanvas.getContext('2d');
+                nextCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                nextW = 4 * nextCELL; nextH = 4 * nextCELL;
+            }
+
+            function collides(m, x, y) {
+                for (let r = 0; r < m.length; r++)
+                    for (let c = 0; c < m[r].length; c++) {
+                        if (!m[r][c]) continue;
+                        const br = y + r, bc = x + c;
+                        if (bc < 0 || bc >= COLS || br >= ROWS) return true;
+                        if (br >= 0 && board[br][bc]) return true;
+                    }
+                return false;
+            }
+
+            function spawn() {
+                const def = nextDef; nextDef = randDef();
+                const m0 = def.rot[0];
+                cur = { matrix: cloneMatrix(m0), color: def.color, x: Math.floor((COLS - m0[0].length) / 2), y: 0 };
+                drawNext();
+                if (collides(cur.matrix, cur.x, cur.y)) gameOverNow();
+            }
+
+            function clearLines() {
+                let cleared = 0;
+                for (let r = ROWS - 1; r >= 0; r--) {
+                    let full = true;
+                    for (let c = 0; c < COLS; c++) { if (!board[r][c]) { full = false; break; } }
+                    if (full) {
+                        board.splice(r, 1);
+                        board.unshift(new Array(COLS).fill(null));
+                        cleared++; r++;
+                    }
+                }
+                return cleared;
+            }
+
+            function lockPiece() {
+                for (let r = 0; r < cur.matrix.length; r++)
+                    for (let c = 0; c < cur.matrix[r].length; c++) {
+                        if (!cur.matrix[r][c]) continue;
+                        const br = cur.y + r, bc = cur.x + c;
+                        if (br < 0) { gameOverNow(); return; }
+                        board[br][bc] = cur.color;
+                    }
+                const cleared = clearLines();
+                if (cleared > 0) {
+                    score += [0, 100, 300, 500, 800][cleared] * level;
+                    totalLines += cleared;
+                    level = Math.floor(totalLines / 10) + 1;
+                    playLineSound();
+                }
+                updateInfo();
+                spawn();
+            }
+
+            function step() {
+                if (gameOver || paused || !cur) return;
+                if (!collides(cur.matrix, cur.x, cur.y + 1)) cur.y++;
+                else lockPiece();
+            }
+
+            function loop(now) {
+                if (rafId === null) return;
+                if (!paused && !gameOver) {
+                    if (now - lastDrop >= dropInterval()) { step(); lastDrop = now; }
+                }
+                draw();
+                if (rafId !== null) rafId = requestAnimationFrame(loop);
+            }
+
+            function gameOverNow() {
+                gameOver = true;
+                if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+                records.tetris.plays = (records.tetris.plays || 0) + 1;
+                let isRecord = false;
+                if (records.tetris.bestScore == null || score > records.tetris.bestScore) {
+                    records.tetris.bestScore = score;
+                    records.tetris.bestLines = totalLines;
+                    records.tetris.date = new Date().toISOString();
+                    records.tetris.bestName = safeGet(LASTNAME_KEY) || '无名玩家';
+                    isRecord = true;
+                }
+                saveRecords();
+                updateBestDisplay();
+                showResultCard(isRecord);
+                const lvl = effectiveFx();
+                if (isRecord && lvl !== 'off') {
+                    confetti(lvl === 'full' ? 80 : 30);
+                    goldFlash(tetrisRecordDisplayEl);
+                } else {
+                    showToast('游戏结束，本局得分：' + score);
+                }
+                draw();
+            }
+
+            function drawCell(ctx, x, y, color, alpha, size) {
+                size = size || CELL;
+                ctx.globalAlpha = alpha;
+                ctx.fillStyle = color;
+                ctx.fillRect(x * size, y * size, size, size);
+                ctx.fillStyle = 'rgba(255,255,255,0.22)';
+                ctx.fillRect(x * size, y * size, size, size * 0.16);
+                ctx.fillStyle = 'rgba(0,0,0,0.22)';
+                ctx.fillRect(x * size, y * size + size * 0.84, size, size * 0.16);
+                ctx.globalAlpha = 1;
+            }
+
+            function draw() {
+                if (!canvasCtx) return;
+                const ctx = canvasCtx;
+                const light = document.body.classList.contains('light-theme');
+                const bg = light ? '#e7edf6' : '#1a2030';
+                const grid = light ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.05)';
+                ctx.clearRect(0, 0, W, H);
+                for (let r = 0; r < ROWS; r++)
+                    for (let c = 0; c < COLS; c++) {
+                        ctx.fillStyle = bg;
+                        ctx.fillRect(c * CELL, r * CELL, CELL, CELL);
+                        ctx.strokeStyle = grid;
+                        ctx.strokeRect(c * CELL, r * CELL, CELL, CELL);
+                    }
+                for (let r = 0; r < ROWS; r++)
+                    for (let c = 0; c < COLS; c++)
+                        if (board[r][c]) drawCell(ctx, c, r, board[r][c], 1);
+                if (cur && !gameOver) {
+                    let gy = cur.y;
+                    while (!collides(cur.matrix, cur.x, gy + 1)) gy++;
+                    for (let r = 0; r < cur.matrix.length; r++)
+                        for (let c = 0; c < cur.matrix[r].length; c++) {
+                            if (!cur.matrix[r][c]) continue;
+                            const br = gy + r, bc = cur.x + c;
+                            if (br >= 0) drawCell(ctx, bc, br, cur.color, 0.25);
+                        }
+                    for (let r = 0; r < cur.matrix.length; r++)
+                        for (let c = 0; c < cur.matrix[r].length; c++) {
+                            if (!cur.matrix[r][c]) continue;
+                            const br = cur.y + r, bc = cur.x + c;
+                            if (br >= 0) drawCell(ctx, bc, br, cur.color, 1);
+                        }
+                }
+            }
+
+            function drawNext() {
+                if (!nextCtx) return;
+                nextCtx.clearRect(0, 0, nextW, nextH);
+                if (!nextDef) return;
+                const m = nextDef.rot[0];
+                const offX = (4 - m[0].length) / 2, offY = (4 - m.length) / 2;
+                for (let r = 0; r < m.length; r++)
+                    for (let c = 0; c < m[r].length; c++)
+                        if (m[r][c]) drawCell(nextCtx, c + offX, r + offY, nextDef.color, 1, nextCELL);
+            }
+
+            function updateInfo() {
+                scoreEl.textContent = score;
+                linesEl.textContent = totalLines;
+                levelEl.textContent = level;
+                drawNext();
+            }
+
+            function moveLeft() {
+                if (gameOver || paused || !cur) return;
+                if (!collides(cur.matrix, cur.x - 1, cur.y)) { cur.x--; draw(); }
+            }
+            function moveRight() {
+                if (gameOver || paused || !cur) return;
+                if (!collides(cur.matrix, cur.x + 1, cur.y)) { cur.x++; draw(); }
+            }
+            function moveDown() {
+                if (gameOver || paused || !cur) return;
+                if (!collides(cur.matrix, cur.x, cur.y + 1)) { cur.y++; score += 1; updateInfo(); draw(); lastDrop = performance.now(); }
+                else lockPiece();
+            }
+            function rotate() {
+                if (gameOver || paused || !cur) return;
+                const m = cur.matrix, N = m.length;
+                const nm = [];
+                for (let r = 0; r < N; r++) nm.push(new Array(N).fill(0));
+                for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) nm[c][N - 1 - r] = m[r][c];
+                const kicks = [0, -1, 1, -2, 2];
+                for (const k of kicks) {
+                    if (!collides(nm, cur.x + k, cur.y)) { cur.matrix = nm; cur.x += k; draw(); return; }
+                }
+            }
+            function hardDrop() {
+                if (gameOver || paused || !cur) return;
+                let d = 0;
+                while (!collides(cur.matrix, cur.x, cur.y + 1)) { cur.y++; d++; }
+                score += d * 2;
+                lockPiece();
+            }
+            function togglePause() {
+                if (gameOver) return;
+                paused = !paused;
+                if (paused) {
+                    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+                    statusEl.textContent = '⏸️ 已暂停';
+                } else {
+                    statusEl.textContent = '';
+                    lastDrop = performance.now();
+                    if (!rafId) rafId = requestAnimationFrame(loop);
+                }
+            }
+
+            function start() {
+                board = Array.from({ length: ROWS }, () => new Array(COLS).fill(null));
+                score = 0; totalLines = 0; level = 1;
+                gameOver = false; paused = false;
+                nextDef = randDef();
+                spawn();
+                updateInfo();
+                statusEl.textContent = '';
+                hideCard();
+                lastDrop = performance.now();
+                if (rafId) cancelAnimationFrame(rafId);
+                rafId = requestAnimationFrame(loop);
+            }
+
+            function bindEvents() {
+                window.addEventListener('keydown', onKey);
+            }
+            function onKey(e) {
+                if (currentGame !== 'tetris') return;
+                const tag = e.target && e.target.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+                let handled = true;
+                switch (e.key) {
+                    case 'ArrowLeft': moveLeft(); break;
+                    case 'ArrowRight': moveRight(); break;
+                    case 'ArrowDown': moveDown(); break;
+                    case 'ArrowUp': case 'x': case 'X': rotate(); break;
+                    case ' ': hardDrop(); break;
+                    case 'p': case 'P': togglePause(); break;
+                    default: handled = false;
+                }
+                if (handled) e.preventDefault();
+            }
+
+            function showResultCard(isRecord) {
+                let html = '<div class="rc-head">🎮 游戏结束</div>';
+                html += '<div class="rc-row">本局得分：<b>' + score + '</b></div>';
+                html += '<div class="rc-row">消除行数：<b>' + totalLines + '</b> · 等级 <b>' + level + '</b></div>';
+                const best = records.tetris.bestScore;
+                html += '<div class="rc-row">历史最高：<b>' + (best == null ? '—' : best) + '</b>'
+                    + (isRecord ? ' <span class="rc-newrec">🏆 新纪录!</span>' : '') + '</div>';
+                if (isRecord) {
+                    const lastName = safeGet(LASTNAME_KEY) || '';
+                    html += '<div class="rc-name">冠军留名：<input id="tetris-rc-name" class="rc-input" maxlength="12" value="' + escapeHtml(lastName) + '">'
+                        + '<button class="rc-save" onclick="TET.saveName()">保存</button></div>';
+                }
+                html += '<button class="rc-close" onclick="TET.hideCard()">收起</button>';
+                resultCardEl.innerHTML = html;
+                resultCardEl.hidden = false;
+            }
+            function hideCard() {
+                resultCardEl.hidden = true;
+                resultCardEl.innerHTML = '';
+            }
+            function saveName() {
+                const inp = document.getElementById('tetris-rc-name');
+                if (!inp) return;
+                const nm = (inp.value.trim() || '无名玩家').slice(0, 12);
+                records.tetris.bestName = nm;
+                safeSet(LASTNAME_KEY, nm);
+                saveRecords();
+                updateBestDisplay();
+                showToast('已记录冠军：' + nm);
+            }
+
+            function initOnce() {
+                if (!initialized) {
+                    setupCanvas();
+                    setupNextCanvas();
+                    initialized = true;
+                    bindEvents();
+                }
+                start();
+            }
+            function pauseOnLeave() {
+                if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+            }
+            function resumeOnEnter() {
+                if (gameOver || paused || !cur) return;
+                lastDrop = performance.now();
+                if (!rafId) rafId = requestAnimationFrame(loop);
+            }
+            function isInit() { return initialized; }
+
+            return {
+                initOnce, restart: start, moveLeft, moveRight, moveDown, rotate,
+                hardDrop, togglePause, pauseOnLeave, resumeOnEnter, saveName, hideCard, draw, isInit
+            };
+        })();
+
+        /* 游戏切换：扫雷 <-> 数独 <-> 俄罗斯方块 */
+        function switchGame(game) {
+            if (game === currentGame) return;
+            const prev = currentGame;
+            currentGame = game;
+            document.getElementById('switch-ms').classList.toggle('active', game === 'ms');
+            document.getElementById('switch-sudoku').classList.toggle('active', game === 'sudoku');
+            document.getElementById('switch-tetris').classList.toggle('active', game === 'tetris');
+            document.getElementById('ms-app').hidden = (game !== 'ms');
+            document.getElementById('sudoku-app').hidden = (game !== 'sudoku');
+            document.getElementById('tetris-app').hidden = (game !== 'tetris');
+            const assistLabel = document.getElementById('assist-label');
+            if (assistLabel) assistLabel.style.display = (game === 'ms') ? '' : 'none';
+            if (prev === 'tetris' && typeof TET !== 'undefined') TET.pauseOnLeave();
+            if (game === 'sudoku') SDK.initOnce();
+            if (game === 'tetris') {
+                if (typeof TET !== 'undefined') {
+                    if (TET.isInit()) TET.resumeOnEnter();
+                    else TET.initOnce();
+                }
+            }
+            updateBestDisplay();
+        }
+
+        /* ===================== 初始化 ===================== */
+        records = loadRecords();
+        (function initSettings() {
+            const at = document.getElementById('assist-toggle');
+            const fx = document.getElementById('fx-select');
+            assistEnabled = safeGet(ASSIST_KEY) !== '0';   // 默认开启
+            fxLevel = safeGet(FX_KEY) || 'simple';          // 默认"简"
+            at.checked = assistEnabled;
+            fx.value = fxLevel;
+
+            at.addEventListener('change', (e) => {
+                assistEnabled = e.target.checked;
+                safeSet(ASSIST_KEY, assistEnabled ? '1' : '0');
+                updateBestDisplay();
+            });
+            fx.addEventListener('change', (e) => {
+                fxLevel = e.target.value;
+                safeSet(FX_KEY, fxLevel);
+            });
+
+            if (!storageOK) {
+                document.getElementById('storage-note').hidden = false;
+                document.getElementById('sdk-storage-note').hidden = false;
+                const tn = document.getElementById('tetris-storage-note');
+                if (tn) tn.hidden = false;
+            }
+        })();
+
+        // Initialize game
+        initBoard();
+    </script>
+</body>
+</html>

@@ -1,0 +1,1035 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-page-node-id="uvPDzsHUxgHYdtyMu0FAEz">
+<head data-page-node-id="hrOuAGR2rKpukpcUVp9k5B">
+<meta charset="UTF-8" data-page-node-id="6CBy36WDHA14H4XlV3I3Af">
+<meta name="viewport" content="width=device-width, initial-scale=1.0" data-page-node-id="lOGtCA2eAtPpOLljoLm8cN">
+<title>一键公文排版工具 · 党政机关公文格式 (GB/T 9704-2012)</title>
+<style>
+  :root{
+    --gov-red:#C00000;       /* 公文红（精确：RGB 192,0,0） */
+    --ink:#000;
+    --panel-bg:#f5f6f8;
+    --line:#e3e6ea;
+    --accent:#2f6fdb;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;font-family:"Microsoft YaHei","PingFang SC",sans-serif;}
+  body{background:#eef1f5;color:#1f2329;}
+
+  /* 顶部工具栏 */
+  .toolbar{
+    position:sticky;top:0;z-index:50;
+    display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+    padding:10px 16px;background:#fff;border-bottom:1px solid var(--line);
+    box-shadow:0 1px 4px rgba(0,0,0,.05);
+  }
+  .toolbar h1{font-size:16px;margin:0 12px 0 0;font-weight:700;white-space:nowrap;}
+  .toolbar .spacer{flex:1;}
+  .btn{
+    border:1px solid #d0d4da;background:#fff;color:#1f2329;
+    padding:7px 14px;border-radius:6px;cursor:pointer;font-size:13px;white-space:nowrap;
+    transition:.15s;
+  }
+  .btn:hover{border-color:var(--accent);color:var(--accent);}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;}
+  .btn.primary:hover{background:#265bc0;color:#fff;}
+  .btn.ghost{background:transparent;}
+  .switch{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--gov-red);cursor:pointer;user-select:none;font-weight:600;}
+  .switch input{width:15px;height:15px;accent-color:var(--gov-red);}
+  .seg{display:inline-flex;border:1px solid #d0d4da;border-radius:6px;overflow:hidden;}
+  .seg button{border:none;border-right:1px solid #d0d4da;background:#fff;color:#1f2329;padding:5px 12px;font-size:13px;cursor:pointer;line-height:1.4;font-family:inherit;}
+  .seg button:last-child{border-right:none;}
+  .seg button:hover{background:#f2f4f6;}
+  .seg button.active{background:var(--accent);color:#fff;}
+  .seg button.active:hover{background:var(--accent);}
+
+  /* 布局 */
+  .wrap{display:flex;min-height:calc(100vh - 54px);}
+  .pane-form{
+    width:380px;min-width:380px;background:var(--panel-bg);
+    border-right:1px solid var(--line);overflow-y:auto;padding:16px;
+  }
+  .pane-preview{flex:1;overflow:auto;padding:24px;display:flex;justify-content:center;}
+
+  /* 页脚版权 */
+  .footer{text-align:center;font-size:11px;color:#9aa0a8;padding:10px 0;letter-spacing:.5px;}
+
+  /* 表单 */
+  .field{margin-bottom:13px;}
+  .field label{display:block;font-size:12px;color:#5a6069;margin-bottom:4px;font-weight:600;}
+  .field input[type=text],.field textarea,.field select{
+    width:100%;border:1px solid #d0d4da;border-radius:6px;padding:7px 9px;
+    font-size:13px;font-family:inherit;background:#fff;color:#1f2329;
+  }
+  .field textarea{resize:vertical;min-height:90px;line-height:1.6;}
+  .field .hint{font-size:11px;color:#9aa0a8;margin-top:3px;}
+  .group{border:1px dashed #cfd4da;border-radius:8px;padding:10px 12px;margin-bottom:14px;background:#fff;}
+  .group > .gtitle{font-size:12px;font-weight:700;color:#2f6fdb;margin:-2px 0 10px;letter-spacing:.5px;}
+
+  /* ============ 公文页面（A4 版心） ============ */
+  .page{
+    width:210mm;min-height:297mm;background:#fff;
+    padding:37mm 26mm 35mm 28mm;  /* 上 右 下 左 白边 */
+    box-shadow:0 4px 24px rgba(0,0,0,.12);
+    color:#000;position:relative;
+  }
+  .doc{font-family:"FangSong","FangSong_GB2312","仿宋",serif;font-size:16pt;line-height:28pt;}
+  .doc *{margin:0;}
+
+  /* 版头区 */
+  .doc-head{text-align:center;}
+  .fa-wen{ /* 发文机关标志 红头 */
+    font-family:"STZhongsong","方正小标宋简体","SimSun",serif;
+    color:var(--gov-red);font-weight:700;letter-spacing:2px;
+    font-size:42pt;line-height:54pt;
+  }
+  .fa-wen.fit{ white-space:nowrap; text-align:justify; text-align-last:justify; font-size:42pt; }
+  .fa-wen.red{border-bottom:none;}
+  .doc-no{
+    font-family:"FangSong","FangSong_GB2312","仿宋",serif;
+    font-size:16pt;letter-spacing:0;margin-top:14pt;text-align:center;
+  }
+  .red-line{
+    height:0;border-top:1.5pt solid var(--gov-red);
+    margin:4mm 0 18pt;width:100%;
+  }
+
+  /* 标题与主送 */
+  .doc-title{
+    font-family:"STZhongsong","方正小标宋简体","SimSun",serif;
+    font-size:22pt;line-height:32pt;font-weight:400;text-align:center;
+    margin:6pt 0 14pt;
+  }
+  .doc-to{
+    font-family:"FangSong","FangSong_GB2312","仿宋",serif;
+    font-size:16pt;line-height:28pt;
+  }
+  .doc-to::after{content:"：";}
+
+  /* 正文 */
+  .doc-body{font-family:"FangSong","FangSong_GB2312","仿宋",serif;font-size:16pt;line-height:30pt;text-align:justify;color:#000;}
+  .doc-body p{margin:0 0 0;text-indent:2em;text-align:justify;line-height:30pt;color:#000;}
+  .doc-body .lv1{font-family:"SimHei","黑体",sans-serif;font-weight:400;text-indent:2em;color:#000;}
+  .doc-body .lv2{font-family:"KaiTi","楷体","STKaiti",serif;font-weight:400;text-indent:2em;color:#000;}
+  .doc-body .lv3{font-family:"FangSong","FangSong_GB2312","仿宋",serif;font-weight:700;text-indent:2em;color:#000;}
+  .doc-body .lv_art{font-family:"FangSong","FangSong_GB2312","仿宋",serif;font-weight:700;text-indent:2em;color:#000;}
+  .doc-body .lv4{font-family:"FangSong","FangSong_GB2312","仿宋",serif;font-weight:400;text-indent:2em;color:#000;}
+
+  /* 附件说明 */
+  .attach-note{font-family:"FangSong","FangSong_GB2312","仿宋",serif;font-size:16pt;line-height:28pt;}
+
+  /* 落款 */
+  .sign{position:relative;margin-top:18pt;text-align:right;font-family:"FangSong","FangSong_GB2312","仿宋",serif;font-size:16pt;line-height:28pt;padding-right:8pt;}
+  .sign .sign-line{display:block;}
+  .sign .sign-line + .sign-line{margin-top:6pt;}
+
+  /* 表格 */
+  .doc-table{border-collapse:collapse;width:100%;margin:12pt 0;font-family:"FangSong","FangSong_GB2312","仿宋",serif;font-size:16pt;line-height:24pt;}
+  .doc-table td{border:1px solid #000;padding:4pt 8pt;text-align:left;vertical-align:middle;}
+
+  /* 附注 */
+  .doc-remark{font-family:"FangSong","FangSong_GB2312","仿宋",serif;font-size:14pt;line-height:24pt;margin-top:10pt;}
+  .doc-remark::before{content:"（";}
+  .doc-remark::after{content:"）";}
+
+  /* 版记 */
+  .doc-foot{border-top:1px solid #000;border-bottom:1px solid #000;margin-top:18pt;font-size:14pt;line-height:24pt;}
+  .doc-foot .copy{border-bottom:1px solid #000;padding:3pt 0;}
+  .doc-foot .print{padding:3pt 0;}
+
+  /* 抄送分隔：左右两栏（简版） */
+  .foot-grid{display:flex;}
+  .foot-grid > div{flex:1;padding:3pt 6pt;}
+
+  /* 公文页码：4号半角宋体，位于版心下边缘之下一行，数字左右各一条一字线，居中 */
+  .page-no{
+    position:absolute; bottom:10mm; left:0; right:0;
+    text-align:center;
+    font-family:"SimSun","宋体",serif;
+    font-size:14pt; line-height:14pt; color:#000;
+  }
+
+  /* 打印 */
+@page{
+  size:A4;
+  margin:0 0 15mm 0;   /* 底部给自动页码留空间 */
+  @bottom-center{
+    content:"— " counter(page) " —";
+    font-family:"SimSun","宋体",serif;
+    font-size:14pt;
+    color:#000;
+  }
+}
+@media print{
+  body{background:#fff;}
+  .toolbar,.pane-form,.footer{display:none !important;}
+  .pane-preview{padding:0;display:block;}
+  .page{box-shadow:none;margin:0;width:210mm;min-height:297mm;padding-bottom:22mm;}
+  .page-no{display:none;}   /* 隐藏预览中的静态页码，改由 @page 自动递增 */
+}
+</style>
+</head>
+<body data-page-node-id="K5lsB5ZhY59fIw0kF2AbKX">
+
+<div class="toolbar" data-page-node-id="JasTs6SAstbuKDRL1zfdBy">
+  <h1 data-page-node-id="BeqzxyKioVZkGI0WPVC9Eb">📄 一键公文排版</h1>
+  <button class="btn primary" onclick="render()" data-page-node-id="qDwSUOBoUDUHjYTBgLacD8">一键排版</button>
+  <div class="seg" id="typeSeg" data-page-node-id="EKfPZXJQb528vQt5GGAesN">
+    <button class="btn-seg active" id="segRed" onclick="setDocType(true)" data-page-node-id="S04TzI8CsVYiQUBX5PoPfu">🔴 红头文件</button>
+    <button class="btn-seg" id="segPlain" onclick="setDocType(false)" data-page-node-id="fSBsoSd4ZEM8cuhYNNmSP1">⚪ 普通文件</button>
+  </div>
+  <input type="checkbox" id="optRed" checked hidden data-page-node-id="McoIk4x8xArT4c8hWYCe95">
+  <button class="btn ghost" onclick="loadSample()" data-page-node-id="B9pQ2Wba3Tw8HegRYYTCT0">载入示例</button>
+  <button class="btn ghost" onclick="clearAll()" data-page-node-id="9pkz8i92L8adCCh9TY6sPU">清空</button>
+  <button class="btn" onclick="printDoc()" data-page-node-id="nBYRghk97m2TZlxtAsAEl1">🖨️ 打印</button>
+  <button class="btn" onclick="exportPdf()" data-page-node-id="0t7mfXg4LFfncOwg18Kqz2">📄 导出 PDF</button>
+  <button class="btn" onclick="document.getElementById('fileInput').click()" data-page-node-id="dwEjDHNfWsWerp1blju9sW">📥 导入</button>
+  <button class="btn" onclick="exportDocx()" data-page-node-id="r61Rziq7ERtMXXmxwxY6hW">📤 导出</button>
+  <input type="file" id="fileInput" accept=".txt,.docx,.doc,.wps" style="display:none" onchange="handleImport(event)" data-page-node-id="B1xmXFj9vcVtKwpZnDJW3B">
+  <div class="spacer" data-page-node-id="PVYLrmBoCsNiqjwe0iAB8g"></div>
+  <span id="fontWarn" style="display:none;font-size:11px;color:#b45309;background:#fff7ed;border:1px solid #fed7aa;padding:2px 8px;border-radius:4px;" data-page-node-id="2lzWHO1mCUCpzX7jqcXxfn"></span>
+  <span class="hint" style="font-size:11px;color:#9aa0a8;" data-page-node-id="3AmHtqg0hVtAZ1JCBT84d3">依据《党政机关公文格式》GB/T 9704-2012</span>
+</div>
+
+<div class="wrap" data-page-node-id="OQ6WNvei4fPsfO8dT2Q9im">
+  <!-- 左侧输入 -->
+  <div class="pane-form" data-page-node-id="4dbRFC65dfqY2vvvQRqQnX">
+    <div class="group" id="groupHead" data-page-node-id="y7y2sgm8DP88kF0Io6a36c">
+      <div class="gtitle" data-page-node-id="0MfsHGVBac2z1vlQy5ePtR">版头</div>
+      <div class="field" data-page-node-id="HQMTRsI7zyfwzxpZ3yBv9n">
+        <label data-page-node-id="ou2cOjqckcyFZrk2HrxMCm">发文机关标志（红头名）</label>
+        <input type="text" id="f_org" placeholder="如：XX市人民政府文件" data-page-node-id="oUvrApTGfgrovpeY3lc9LZ">
+        <div class="hint" data-page-node-id="tAUdqfPTGQC0WEfUchtGNK">红头文件显示，普通文件可不填</div>
+      </div>
+      <input type="checkbox" id="optRedFit" checked hidden data-page-node-id="jBNHHpPlxdhkGO2wsCQRBp">
+      <div class="field" data-page-node-id="fFIzJSK39OvM2H4QAIm2Ql">
+        <label data-page-node-id="rDluaSjjnrhjHSLlHUnmMn">发文字号</label>
+        <input type="text" id="f_no" placeholder="如：X政发〔2026〕12号" data-page-node-id="ooaN6kZmPcbCeIllgO8txd">
+      </div>
+      <div class="field" data-page-node-id="4HAXl5XcmEOSc2tlqPrvHP">
+        <label data-page-node-id="JMm8vxMCzwkZqEPuVyZ8FM">份号 / 密级 / 紧急程度（可选）</label>
+        <input type="text" id="f_meta" placeholder="如：000012  机密★1年  特急" data-page-node-id="lXjroiw0nRFyx2ZelVMDse">
+        <div class="hint" data-page-node-id="UzpZYBOyerZ2kpP9mmZsmx">用空格分隔，置于版心左上角</div>
+      </div>
+    </div>
+
+    <div class="group" data-page-node-id="QQp6N34K8Q608aoSingfV0">
+      <div class="gtitle" data-page-node-id="f90FvpxNgnEbaupuyR2ufl">标题与主送</div>
+      <div class="field" data-page-node-id="01JytSoqRbSLLG5MOGgYUK">
+        <label data-page-node-id="Fy8XwmBL3Dou16SJzKgnBb">标题</label>
+        <input type="text" id="f_title" placeholder="如：关于做好防汛工作的通知" data-page-node-id="kOwyKUw92gmdErHkUfjGOi">
+      </div>
+      <div class="field" data-page-node-id="h4wyEyMkzZ3xD8xa8Io6sE">
+        <label data-page-node-id="UlCGRwv3fvTFjAtl1vBnfS">主送机关</label>
+        <input type="text" id="f_to" placeholder="如：各区县人民政府，市政府各部门" data-page-node-id="6vpNI90l8Mz50DsWJMYact">
+        <div class="hint" data-page-node-id="wO6m27ZhzWHqLYEtzB7T5g">多个用顿号/逗号分隔，自动加冒号</div>
+      </div>
+    </div>
+
+    <div class="group" data-page-node-id="knxXZa6PtLZRrUvh4cadH3">
+      <div class="gtitle" data-page-node-id="5fef1OLBnvP59aIp1ceJ6m">正文</div>
+      <div class="field" data-page-node-id="ZTBWlUo5XltVxTDwTF7Q13">
+        <label data-page-node-id="bpv0Xv9KzaidDM7FS0PhMR">正文内容</label>
+        <textarea id="f_body" style="min-height:200px" placeholder="在此粘贴正文。结构层次自动识别：&#10;第一章/第一篇/第一部分/一、 （黑体一级）  第一条（仿宋加粗条文）  第一节/（一）(一)（楷体二级）  1. / 1、（仿宋加粗三级）  （1）(1)（四级）"></textarea>
+        <div class="hint" data-page-node-id="7UCXmGZPjV7G76dhB3312o">段首自动缩进 2 字符；一、/（一）/1./（1） 自动对应层级样式</div>
+      </div>
+      <div class="field" data-page-node-id="QacC8Dtb9TVt4DFZ9iFFEx">
+        <label data-page-node-id="mVCcqeJCbbce2Y49eNa3hb">附件说明</label>
+        <input type="text" id="f_attach" placeholder="如：附件：1. 防汛值班表" data-page-node-id="cwcjNy7s9Gv91sVdXsaCun">
+      </div>
+      <div class="field" data-page-node-id="o4NESLUgqZqYmxSfxQY677">
+        <label data-page-node-id="tiAXlQssGbj1MWdu6WIhIY">表格（可选，多个表用空行分隔；每行用 | 分隔单元格）</label>
+        <textarea id="f_tables" style="min-height:80px" placeholder="项目|负责人|时限&#10;防汛值守|张三|8月20日&#10;&#10;物资保障|李四|8月25日"></textarea>
+      </div>
+    </div>
+
+    <div class="group" data-page-node-id="vmFgZJ4M7HCxCfOui7DS5U">
+      <div class="gtitle" data-page-node-id="tz43KETTSLhcze5jKCQO0s">落款与版记</div>
+      <div class="field" data-page-node-id="9moLOKsgr9vTvjTPx4pbve">
+        <label data-page-node-id="fODjed1dHVRkwvgUUrhinS">落款（支持多落款：每块两行——机关、日期，块间空一行；联合行文可多机关共用日期）</label>
+        <textarea id="f_signs" style="min-height:90px" placeholder="XX市人民政府&#10;2026年8月14日&#10;&#10;XX市财政局&#10;2026年8月14日"></textarea>
+      </div>
+      <div class="field" data-page-node-id="AXBlF9XTWgwCo7sIvCT3P4">
+        <label data-page-node-id="xXQWM8WxkKXBAu9X4HT56p">附注（可选）</label>
+        <input type="text" id="f_remark" placeholder="如：XX市人民政府办公室XX年8月14日印发" data-page-node-id="fHQqrR19edDNQQDXfQO8tX">
+      </div>
+      <div class="field" data-page-node-id="9kW3pApcc4ZIAzO1vWooOv">
+        <label data-page-node-id="8hr7lKLLrx7unMjM48kMSG">抄送机关（可选）</label>
+        <input type="text" id="f_copy" placeholder="如：市委各部门，市人大常委会办公室" data-page-node-id="TwCFwCEpb4bg4KJaeF2obF">
+      </div>
+      <div class="field" data-page-node-id="o2NveaiQxNLcnNEZlrui7S">
+        <label data-page-node-id="eRN2G2ecZDbVO1gpvgliCZ">印发机关 / 印发日期（可选）</label>
+        <input type="text" id="f_print" placeholder="如：XX市人民政府办公室  2026年8月14日印发" data-page-node-id="LqlTXhCt1V4HorIZFMfsAf">
+      </div>
+    </div>
+  </div>
+
+  <!-- 右侧预览 -->
+  <div class="pane-preview" data-page-node-id="r8ai9Spej4utsBlSM2qBiV">
+    <div class="page" id="page" data-page-node-id="l99Y5f1GgRfRmVOQOKyUQu"></div>
+  </div>
+</div>
+
+<div class="footer" data-page-node-id="7cjDA4tdvgupxEExPIzwNn">© 2026 版权所有 · 一键公文排版工具</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+const RED_FIELDS = ['f_org','f_no','f_meta','f_to','f_attach','f_signs','f_remark','f_copy','f_print'];
+let redFieldsSnapshot = null;
+
+function syncType(){
+  const isRed = $('optRed').checked;
+  // 更新工具栏并列按钮高亮
+  const segRed = $('segRed'), segPlain = $('segPlain');
+  if(segRed) segRed.classList.toggle('active', isRed);
+  if(segPlain) segPlain.classList.toggle('active', !isRed);
+
+  if(isRed){
+    // 切回红头：恢复进入普通文件前快照的 10 个字段
+    if(redFieldsSnapshot){
+      RED_FIELDS.forEach(id => { $(id).value = redFieldsSnapshot[id] || ''; });
+      redFieldsSnapshot = null;
+    }
+  } else {
+    // 切到普通：先快照再清空 10 个红头/版记字段，仅留标题与正文
+    const snap = {};
+    RED_FIELDS.forEach(id => { snap[id] = $(id).value; });
+    redFieldsSnapshot = snap;
+    RED_FIELDS.forEach(id => { $(id).value = ''; });
+  }
+  render();
+}
+
+function setDocType(isRed){
+  $('optRed').checked = isRed;
+  syncType();
+}
+
+// 结构层次识别：一、 （一） 1. （1）
+function classifyLine(line){
+  const t = line.trim();
+  // 章 / 篇 / 部分 → 一级标题（黑体）；支持中文与阿拉伯序号
+  if(/^第(?:[一二三四五六七八九十百零]+|\d+)(?:章|篇|部分)/.test(t)) return 'lv1';
+  // 条（第一条…第三十四条）→ 条文标题（仿宋加粗），用于规章制度/办法/流程类文档
+  if(/^第(?:[一二三四五六七八九十百零]+|\d+)条/.test(t)) return 'lv_art';
+  // 节 → 二级标题（楷体）
+  if(/^第(?:[一二三四五六七八九十百零]+|\d+)节/.test(t)) return 'lv2';
+  if(/^([一二三四五六七八九十]+)[、.．]/.test(t)) return 'lv1';        // 一、 一.
+  if(/^（[一二三四五六七八九十]+）/.test(t)) return 'lv2';              // （一）
+  if(/^\([一二三四五六七八九十]+\)/.test(t)) return 'lv2';              // (一) 半角括号
+  if(/^\d+[.．、]/.test(t)) return 'lv3';                               // 1. 1、（仿宋加粗）
+  if(/^（\d+）/.test(t)) return 'lv4';                                  // （1）
+  if(/^\(\d+\)/.test(t)) return 'lv4';                                  // (1) 半角括号
+  return 'p';
+}
+
+// 把一个正文行拆成若干“段落片段”：{text, cls}
+// 1) 与上一句粘连的标题：…。二、服务发展  → 拆成 [正文, 标题]
+// 2) 标题后带 ：/。 的内联正文：（三）信访方面：本周新增… → 拆成 [标题, 仿宋正文]
+function segmentHeadingInline(line){
+  const cls = classifyLine(line);
+  if(cls==='p') return [{text:line, cls:'p'}];
+  let markerEnd=0, m;
+  if((m=line.match(/^第(?:[一二三四五六七八九十百零]+|\d+)(?:章|篇|部分|节|条)/))) markerEnd=m[0].length;
+  else if((m=line.match(/^[一二三四五六七八九十]+[、.．]/))) markerEnd=m[0].length;
+  else if((m=line.match(/^（[一二三四五六七八九十]+）/)))    markerEnd=m[0].length;
+  else if((m=line.match(/^\([一二三四五六七八九十]+\)/)))     markerEnd=m[0].length;
+  else if((m=line.match(/^\d+[.．、]/)))                     markerEnd=m[0].length;
+  else if((m=line.match(/^（\d+）/)))                         markerEnd=m[0].length;
+  else if((m=line.match(/^\(\d+\)/)))                         markerEnd=m[0].length;
+  if(!markerEnd) return [{text:line, cls}];
+  const rest = line.slice(markerEnd);
+  const mm = rest.match(/[：:。]/);          // 标题后第一个 冒号/句号
+  if(!mm) return [{text:line, cls}];
+  const splitAt = markerEnd + mm.index + 1;  // 含该 ：/。
+  const headText = line.slice(0, splitAt);
+  const bodyText = line.slice(splitAt).trim();
+  if(!bodyText) return [{text:line, cls}];
+  if(classifyLine(bodyText)!=='p') return [{text:line, cls}]; // 后面还是子标题则整体保留
+  return [{text:headText, cls}, {text:bodyText, cls:'p'}];
+}
+
+function splitBodySegments(text){
+  const out=[];
+  text.split(/\n+/).map(s=>s.trim()).filter(Boolean).forEach(raw=>{
+    // 先拆出“粘连在句尾的标题”（。；， 之后紧跟标题序号）
+    const fixed = raw.replace(
+      /(。|；|，)(\s*)(?=(?:第(?:[一二三四五六七八九十百零]+|\d+)(?:章|篇|部分|节|条)|[一二三四五六七八九十百零\d]+[、.．]|（[一二三四五六七八九十]+）|（\d+）|\([一二三四五六七八九十]+\)|\(\d+\)|\d+[.．](?=\s|[一-龥])))/g,
+      '$1\n'
+    );
+    fixed.split('\n').map(s=>s.trim()).filter(Boolean).forEach(line=>{
+      segmentHeadingInline(line).forEach(seg=>out.push(seg));
+    });
+  });
+  return out;
+}
+
+// 预览用内联样式（与导出保持一致）
+function segStyle(cls){
+  const f = cls==='lv1' ? '"SimHei","黑体",sans-serif'
+          : cls==='lv2' ? '"KaiTi_GB2312","KaiTi","楷体",serif'
+          : '"FangSong_GB2312","FangSong","仿宋",serif';
+  // 三级标题(1.)与条文(第X条)用仿宋加粗，与正文(仿宋)、一级(黑体)、二级(楷体)拉开层次
+  const bold = (cls==='lv3' || cls==='lv_art') ? 'font-weight:700;' : '';
+  return `font-family:${f};font-size:16pt;line-height:30pt;text-indent:32pt;text-align:justify;${bold}`;
+}
+
+function escHtml(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+// 落款文本 → 多块（块间空行，块内每行一行为一条）
+function parseSigns(str){
+  return str.split(/\n\s*\n/).map(b=>b.trim()).filter(Boolean)
+    .map(b=>b.split(/\n/).map(s=>s.trim()).filter(Boolean))
+    .filter(blk=>blk.length>0);
+}
+// 表格文本 → 二维数组（表间空行分隔，行内用 | 分隔单元格）
+function parseTables(str){
+  return str.split(/\n\s*\n/).map(t=>t.trim()).filter(Boolean)
+    .map(t=>t.split(/\n/).map(r=>r.split('|').map(c=>c.trim())).filter(r=>r.length>1 || (r.length===1 && r[0])))
+    .filter(tbl=>tbl.length>0);
+}
+
+// 红头强制单行 + 分散对齐：实测容器宽度，自动选字号、算字间距把文字铺满整行
+function fitRedHead(){
+  const el = document.querySelector('.fa-wen.fit');
+  if(!el) return;
+  const container = el.parentElement;          // .doc-head，宽度=版心宽(156mm)
+  const W = container.clientWidth;             // 目标宽度(px)
+  if(!W) return;
+  const text = el.textContent || '';
+  const n = text.length;
+  if(n <= 1){ el.style.cssText='font-size:42pt;letter-spacing:0;line-height:54pt;white-space:nowrap;'; return; }
+  const BASE = 42, MIN = 22;                   // 字号范围(pt)
+  // 测量：临时改为 inline-block 以取得文字“真实宽度”（块级元素的 scrollWidth 会返回容器宽）
+  const prevDisplay = el.style.display;
+  el.style.display = 'inline-block';
+  el.style.whiteSpace = 'nowrap';
+  let chosen = null;
+  for(let pt = BASE; pt >= MIN; pt--){
+    el.style.fontSize = pt + 'pt';
+    el.style.letterSpacing = '0px';
+    const w = el.offsetWidth;                   // 文字真实宽度(px)
+    if(w <= W){ chosen = {pt, spacing:(W - w) / (n - 1)}; break; }   // 能放下 → 算字距铺满
+  }
+  if(!chosen){                                  // 最小字号仍放不下 → 压缩字距强行塞进一行
+    el.style.fontSize = MIN + 'pt';
+    el.style.letterSpacing = '0px';
+    const w = el.offsetWidth;
+    chosen = {pt:MIN, spacing:(W - w) / (n - 1)};
+  }
+  el.style.display = prevDisplay || '';          // 还原为块级，铺满整行
+  el.style.whiteSpace = 'nowrap';
+  el.style.fontSize = chosen.pt + 'pt';
+  el.style.letterSpacing = chosen.spacing.toFixed(2) + 'px';
+  el.style.lineHeight = (chosen.pt + 10) + 'pt';
+}
+
+function render(){
+  const isRed = $('optRed').checked;
+  const org = $('f_org').value.trim();
+  const no = $('f_no').value.trim();
+  const meta = $('f_meta').value.trim();
+  const title = $('f_title').value.trim();
+  const to = $('f_to').value.trim();
+  const body = $('f_body').value;
+  const attach = $('f_attach').value.trim();
+  const signs = parseSigns($('f_signs').value);
+  const tables = parseTables($('f_tables').value);
+  const remark = $('f_remark').value.trim();
+  const copy = $('f_copy').value.trim();
+  const printInfo = $('f_print').value.trim();
+
+  let html = '<div class="doc">';
+
+  // 版头：份号/密级/紧急程度（左上角）
+  if(meta){
+    html += `<div style="font-family:'FangSong','仿宋_GB2312',serif;font-size:14pt;line-height:20pt;text-align:left;margin-bottom:8pt;">${meta.replace(/\s+/g,'&nbsp;&nbsp;&nbsp;')}</div>`;
+  }
+
+  // 发文机关标志（红头）
+  if(isRed && org){
+    const fitCls = ($('optRedFit') && $('optRedFit').checked) ? ' fa-wen fit' : ' fa-wen';
+    html += `<div class="doc-head"><div class="${fitCls.trim()}">${org}</div></div>`;
+  }
+
+  // 发文字号 + 红色分隔线
+  if(no){
+    html += `<div class="doc-no">${no}</div>`;
+  }
+  if(isRed && org){
+    html += `<div class="red-line"></div>`;
+  } else {
+    html += `<div style="height:14pt;"></div>`;
+  }
+
+  // 标题
+  if(title) html += `<div class="doc-title">${title}</div>`;
+
+  // 主送机关
+  if(to) html += `<div class="doc-to">${to}</div>`;
+
+  // 正文（含标题行拆分：粘连标题、标题后带：/。 的内联正文）
+  const segs = splitBodySegments(body);
+  if(segs.length){
+    html += '<div class="doc-body">';
+    segs.forEach(seg=>{
+      const safe = seg.text.replace(/</g,'&lt;');
+      html += `<p class="${seg.cls}" style="${segStyle(seg.cls)}">${safe}</p>`;
+    });
+    html += '</div>';
+  }
+
+  // 表格
+  if(tables.length){
+    tables.forEach(tbl=>{
+      if(!tbl.length) return;
+      html += '<table class="doc-table"><tbody>';
+      tbl.forEach(row=>{
+        html += '<tr>' + row.map(c=>`<td>${c.replace(/</g,'&lt;')}</td>`).join('') + '</tr>';
+      });
+      html += '</tbody></table>';
+    });
+  }
+
+  // 附件说明
+  if(attach) html += `<div class="attach-note" style="margin-top:14pt;">${attach}</div>`;
+
+  // 落款（支持多落款）
+  if(signs.length){
+    signs.forEach((blk,bi)=>{
+      html += `<div class="sign">` + blk.map(l=>`<span class="sign-line">${l.replace(/</g,'&lt;')}</span>`).join('') + `</div>`;
+    });
+  }
+
+  // 附注
+  if(remark) html += `<div class="doc-remark">${remark}</div>`;
+
+  // 版记
+  if(copy || printInfo){
+    html += '<div class="doc-foot">'
+          + '<div class="copy">抄送：' + (copy || '—') + '</div>'
+          + '<div class="print">' + (printInfo || '—') + '</div>'
+          + '</div>';
+  }
+
+  // 公文页码：4号半角宋体，置于版心下边缘之下一行，数字左右各一条一字线，居中
+  html += '<div class="page-no">— 1 —</div>';
+
+  html += '</div>';
+  $('page').innerHTML = html;
+  if($('optRedFit') && $('optRedFit').checked) requestAnimationFrame(fitRedHead);
+}
+
+function loadSample(){
+  $('f_org').value='XX市人民政府文件';
+  $('f_no').value='X政发〔2026〕12号';
+  $('f_meta').value='000012  机密★1年  特急';
+  $('f_title').value='关于做好2026年防汛工作的通知';
+  $('f_to').value='各区县人民政府，市政府各部门、各直属机构';
+  $('f_body').value=`一、高度重视防汛工作
+当前我市已进入主汛期，强降雨过程频繁。各区县、各部门要充分认识防汛形势的严峻性，坚决克服麻痹思想，始终把保障人民群众生命财产安全放在第一位。
+
+（一）压实工作责任
+严格落实行政首长负责制，主要负责同志要亲自部署、亲自检查，确保责任到人、措施到位。
+
+（二）强化隐患排查
+对水库、河道、低洼地段、地质灾害隐患点开展拉网式排查，建立台账，限期整改。
+
+二、强化应急保障
+各级防汛抢险队伍要进入临战状态，备足防汛物资，确保关键时刻拉得出、用得上。
+
+（一）完善应急预案
+结合实际修订完善应急预案，加强实战演练，提升应急处置能力。
+
+三、严格值班值守
+防汛期间严格执行24小时值班和领导带班制度，确保信息畅通、反应迅速。`;
+  $('f_attach').value='附件：1. 2026年防汛值班安排表';
+  $('f_signs').value='XX市人民政府\n2026年8月14日';
+  $('f_tables').value='责任单位|任务|完成时限\n市应急局|修订预案|8月20日\n市水务局|水库排查|8月25日';
+  $('f_remark').value='XX市人民政府办公室2026年8月14日印发';
+  $('f_copy').value='市委各部门，市人大常委会办公室，市政协办公室';
+  $('f_print').value='XX市人民政府办公室           2026年8月14日印发';
+  render();
+}
+
+function clearAll(){
+  ['f_org','f_no','f_meta','f_title','f_to','f_body','f_attach','f_signs','f_tables','f_remark','f_copy','f_print']
+    .forEach(id=>$(id).value='');
+  render();
+}
+
+/* ===================== 导入 / 导出 ===================== */
+
+function download(blob, filename){
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 1500);
+}
+
+// 选择保存位置后写入（File System Access API）；不支持或用户取消则退回普通下载
+async function saveFile(blob, filename, type){
+  try{
+    if(window.showSaveFilePicker){
+      const opts = { suggestedName: filename };
+      if(type) opts.types = [type];
+      const handle = await window.showSaveFilePicker(opts);
+      const w = await handle.createWritable();
+      await w.write(blob);
+      await w.close();
+      return;
+    }
+  }catch(e){
+    if(e && e.name === 'AbortError') return;          // 用户主动取消，不再兜底下载
+  }
+  download(blob, filename);                            // 回退：保存到浏览器默认下载目录
+}
+
+// —— 导入 ——
+function handleImport(e){
+  const file = e.target.files[0];
+  if(!file) return;
+  const lower = file.name.toLowerCase();
+  if(lower.endsWith('.txt')){
+    file.text().then(t=>parseAndFill(t)).catch(()=>alert('读取文件失败'));
+  } else if(lower.endsWith('.docx')){
+    importDocx(file);
+  } else if(lower.endsWith('.doc')){
+    alert('.doc 旧版格式暂不支持导入，请另存为 .docx 或 .txt 后重试。');
+  } else if(lower.endsWith('.wps')){
+    alert('.wps 为 WPS 老版格式，暂不支持导入。请在 WPS 中「另存为」选择 .docx 格式后再导入。');
+  } else {
+    alert('仅支持 .txt / .docx 文件（.doc / .wps 老格式请先另存为 .docx 或 .txt）');
+  }
+  e.target.value = '';
+}
+
+// —— .docx 离线导入（浏览器原生：解压 ZIP → 读 document.xml → DOMParser 抽取文本/表格，无需联网）——
+async function importDocx(file){
+  try{
+    const ab = await file.arrayBuffer();
+    const docXml = await unzipEntry(ab, 'word/document.xml');
+    if(!docXml){ alert('.docx 中未找到 word/document.xml，可能不是标准的 Word 文档'); return; }
+    const xmlText = new TextDecoder().decode(docXml);
+    const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+    const body = doc.getElementsByTagName('w:body')[0];
+    if(!body){ alert('解析 .docx 失败：文档内容为空'); return; }
+
+    const bodyLines = [];
+    let tablesText = '';
+    for(const node of body.childNodes){
+      if(node.nodeType !== 1) continue;            // 仅处理元素节点
+      if(node.tagName === 'w:tbl'){
+        tablesText += tableToText(node) + '\n';    // 表格单独抽取
+      } else if(node.tagName === 'w:p'){
+        const t = paraText(node).replace(/\s+/g,' ').trim();
+        if(t) bodyLines.push(t);
+      }
+    }
+    parseAndFill(bodyLines.join('\n'), tablesText.trim());
+  }catch(err){
+    alert('解析 .docx 失败：' + (err && err.message ? err.message : err));
+  }
+}
+
+// 段落纯文本：拼接其中所有 w:t
+function paraText(p){
+  let s='';
+  const ts = p.getElementsByTagName('w:t');
+  for(let i=0;i<ts.length;i++) s += ts[i].textContent;
+  return s;
+}
+
+// 表格 → 「单元格 | 分隔、行内」文本块（写入 f_tables）
+function tableToText(tbl){
+  let out='';
+  const rows = tbl.getElementsByTagName('w:tr');
+  for(let i=0;i<rows.length;i++){
+    const cells = rows[i].getElementsByTagName('w:tc');
+    const arr=[];
+    for(let j=0;j<cells.length;j++) arr.push(paraText(cells[j]).replace(/\s+/g,' ').trim());
+    out += arr.join('|') + '\n';
+  }
+  return out;
+}
+
+// 极简 ZIP 读取：定位 entry 并解压（支持 stored / deflate）
+async function unzipEntry(arrayBuffer, targetName){
+  const dv = new DataView(arrayBuffer);
+  const bytes = new Uint8Array(arrayBuffer);
+  let eocd = -1;
+  for(let i=bytes.length-22; i>=0; i--){
+    if(dv.getUint32(i,true) === 0x06054b50){ eocd = i; break; }
+  }
+  if(eocd < 0) throw new Error('不是有效的 ZIP / Word 文档');
+  const cdCount = dv.getUint16(eocd+10, true);
+  let off = dv.getUint32(eocd+16, true);
+  for(let i=0;i<cdCount;i++){
+    if(dv.getUint32(off,true) !== 0x02014b50) break;
+    const method   = dv.getUint16(off+10, true);
+    const compSize = dv.getUint32(off+20, true);
+    const nameLen  = dv.getUint16(off+28, true);
+    const extraLen = dv.getUint16(off+30, true);
+    const commentLen = dv.getUint16(off+32, true);
+    const name = new TextDecoder().decode(bytes.subarray(off+46, off+46+nameLen));
+    const localOff = dv.getUint32(off+42, true);
+    if(name === targetName){
+      const lNameLen  = dv.getUint16(localOff+26, true);
+      const lExtraLen = dv.getUint16(localOff+28, true);
+      const dataStart = localOff + 30 + lNameLen + lExtraLen;
+      const compData  = bytes.subarray(dataStart, dataStart + compSize);
+      return await inflate(compData, method);
+    }
+    off += 46 + nameLen + extraLen + commentLen;
+  }
+  return null;
+}
+
+async function inflate(data, method){
+  if(method === 0) return data;                 // stored
+  if(method === 8){                              // deflate
+    if(typeof DecompressionStream === 'undefined')
+      throw new Error('当前浏览器不支持离线解压，请升级浏览器后重试');
+    const ds = new DecompressionStream('deflate-raw');
+    const stream = new Blob([data]).stream().pipeThrough(ds);
+    const ab = await new Response(stream).arrayBuffer();
+    return new Uint8Array(ab);
+  }
+  throw new Error('不支持的压缩方式: ' + method);
+}
+
+// 智能识别：把纯文本映射到各字段（导入后请核对微调）
+function parseAndFill(raw, tablesText){
+  try{
+    const text = raw.replace(/\r\n/g,'\n').replace(/\r/g,'\n');
+    const lines = text.split('\n').map(s=>s.trim()).filter(Boolean);
+    ['f_org','f_no','f_meta','f_title','f_to','f_body','f_attach','f_signs','f_tables','f_remark','f_copy','f_print']
+      .forEach(id=>$(id).value='');
+    if(tablesText) $('f_tables').value = tablesText;
+
+    const isOrg  = s=>/文件$|人民政府|委员会|管理局|厅$|局$|部$|院$|公司|学校|中心|办公室|集团|分行|支行|总队|支队/.test(s) && s.length<=30;
+    const isNo   = s=>/(?:〔|\[|（|\()\s*[^〕\]）)]*?\d+\s*号/.test(s);
+    const isDate = s=>/\d{4}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日|\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(s);
+    const isTitle= s=>/(通知|报告|请示|函|意见|决定|批复|通报|公告|通告|纪要|命令|令|方案|计划|办法|细则|声明)/.test(s);
+    const isMeta = s=>/(机密|秘密|绝密|特急|加急|平急|紧急)/.test(s);
+    const isFooter= s=>/附件|抄送|印发|主送|[：:]/.test(s);  // 不应作为落款机关名
+
+    // 1) 发文机关 + 发文字号
+    const noIdx = lines.findIndex(isNo);
+    if(noIdx>0 && isOrg(lines[noIdx-1])){
+      $('f_org').value = lines[noIdx-1];
+      $('f_no').value  = lines[noIdx];
+    } else if(noIdx>=0){
+      $('f_no').value = lines[noIdx];
+    } else if(isOrg(lines[0])){
+      $('f_org').value = lines[0];
+    }
+    const metaLine = lines.find(isMeta);
+    if(metaLine) $('f_meta').value = metaLine;
+
+    // 2) 标题
+    const start = (noIdx>=0 ? noIdx+1 : (isOrg(lines[0]) ? 1 : 0));
+    let titleIdx = -1;
+    for(let k=start;k<lines.length;k++){ if(isTitle(lines[k])){ titleIdx=k; break; } }
+    if(titleIdx<0 && lines[start]) titleIdx = start;
+    if(titleIdx>=0) $('f_title').value = lines[titleIdx];
+
+    // 3) 主送机关：仅限标题后紧邻的少数行（主送必在标题正下方），避免误抓正文中以"："结尾的条款行
+    let toIdx=-1;
+    const toScanEnd = Math.min(lines.length, (titleIdx>=0?titleIdx+1:start) + 5);
+    for(let k=(titleIdx>=0?titleIdx+1:start);k<toScanEnd;k++){
+      const s=lines[k];
+      if(classifyLine(s)!=='p') continue;                 // 标题行（一、/（一）/1./（1））绝不能作为主送机关
+      if(/^[第(（\d一二三四五六七八九十]/.test(s)) continue; // 排除“第X条/第X章/（一）/1.”等条款行
+      if((s.endsWith('：')||s.endsWith(':')) && s.length>=2 && s.length<=30 && !isDate(s)){ toIdx=k; break; }
+    }
+    if(toIdx>=0){
+      $('f_to').value = lines[toIdx].replace(/[：:]$/,'').replace(/^(主送|抄送)[:：]?/,'').trim();
+    }
+
+    // 4) 附件说明
+    const attachLine = lines.find(s=>/^附件/.test(s));
+    if(attachLine) $('f_attach').value = attachLine;
+
+    // 5) 多落款：从末尾收集 (机关…, 日期) 块，支持联合行文多机关共用日期
+    const signBlocks=[];
+    let i=lines.length-1;
+    while(i>=0){
+      if(isDate(lines[i]) && !/印发|抄送/.test(lines[i])){
+        const date=lines[i];
+        const orgLines=[];
+        let j=i-1;
+        while(j>=0 && !isDate(lines[j]) && !isFooter(lines[j]) && lines[j].length<40){
+          orgLines.unshift(lines[j]); j--;
+        }
+        if(orgLines.length) signBlocks.unshift([...orgLines, date]);
+        i=j;
+      } else { i--; }
+    }
+    if(signBlocks.length) $('f_signs').value = signBlocks.map(b=>b.join('\n')).join('\n\n');
+
+    // 6) 版记：抄送 / 印发（版记在文件末尾，从末尾向前找，避免误抓正文里的"印发"等字样）
+    const findLast = (pred)=>{ for(let k=lines.length-1;k>=0;k--){ if(pred(lines[k])) return lines[k]; } return null; };
+    const copyLine  = findLast(s=>/^抄送/.test(s));
+    if(copyLine) $('f_copy').value = copyLine.replace(/^抄送[:：]?/,'').trim();
+    const printLine= findLast(s=>/印发/.test(s) && /办公室|政府|委员会|局|厅|部|院|公司|中心/.test(s));
+    if(printLine) $('f_print').value = printLine.trim();
+
+    // 7) 正文：标题/主送之后，落款/版记之前
+    const headerEnd = Math.max(
+      (toIdx>=0?toIdx+1:0),
+      (titleIdx>=0?titleIdx+1:0),
+      (noIdx>=0?noIdx+1:0)
+    );
+    const lastSignLine = signBlocks.length ? (signBlocks[signBlocks.length-1][signBlocks[signBlocks.length-1].length-1]) : null;
+    const body=[];
+    for(let k=headerEnd;k<lines.length;k++){
+      if(lines[k]===copyLine || lines[k]===printLine || lines[k]===attachLine || lines[k]===lastSignLine) continue;
+      if(signBlocks.some(b=>b.includes(lines[k]))) continue;
+      body.push(lines[k]);
+    }
+    $('f_body').value = body.join('\n');
+  }catch(err){
+    // 兜底：整段放入正文
+    ['f_org','f_no','f_meta','f_title','f_to','f_attach','f_signs','f_tables','f_remark','f_copy','f_print']
+      .forEach(id=>$(id).value='');
+    $('f_body').value = raw.replace(/\r\n/g,'\n').trim();
+  }
+  render();
+}
+
+/* ===================== 真·DOCX 导出（OOXML + 自写 ZIP，纯离线） ===================== */
+
+function crc32(buf){
+  let c, table=[];
+  for(let n=0;n<256;n++){ c=n; for(let k=0;k<8;k++) c = c&1 ? 0xEDB88320 ^ (c>>>1) : c>>>1; table[n]=c>>>0; }
+  let crc = 0xFFFFFFFF;
+  for(let i=0;i<buf.length;i++) crc = table[(crc ^ buf[i]) & 0xFF] ^ (crc>>>8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+// 将多段文件打包为无压缩 ZIP
+function makeZip(files){
+  const enc = new TextEncoder();
+  const local = [], central = [];
+  let offset = 0;
+  for(const f of files){
+    const nameBytes = enc.encode(f.name);
+    const data = f.data;
+    const crc = crc32(data), size = data.length;
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const dv = new DataView(lh.buffer);
+    dv.setUint32(0,0x04034b50,true); dv.setUint16(4,20,true); dv.setUint16(6,0,true);
+    dv.setUint16(8,0,true); dv.setUint16(10,0,true); dv.setUint16(12,0,true);
+    dv.setUint32(14,crc,true); dv.setUint32(18,size,true); dv.setUint32(22,size,true);
+    dv.setUint16(26,nameBytes.length,true); dv.setUint16(28,0,true);
+    lh.set(nameBytes,30);
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cdv = new DataView(ch.buffer);
+    cdv.setUint32(0,0x02014b50,true); cdv.setUint16(4,20,true); cdv.setUint16(6,20,true);
+    cdv.setUint16(8,0,true); cdv.setUint16(10,0,true); cdv.setUint16(12,0,true); cdv.setUint16(14,0,true);
+    cdv.setUint32(16,crc,true); cdv.setUint32(20,size,true); cdv.setUint32(24,size,true);
+    cdv.setUint16(28,nameBytes.length,true); cdv.setUint16(30,0,true); cdv.setUint16(32,0,true);
+    cdv.setUint16(34,0,true); cdv.setUint16(36,0,true); cdv.setUint32(38,0,true); cdv.setUint32(42,offset,true);
+    ch.set(nameBytes,46);
+    local.push(lh); central.push(ch);
+    offset += lh.length + data.length;
+  }
+  let centralSize = 0; central.forEach(c=>centralSize+=c.length);
+  const eocd = new Uint8Array(22);
+  const edv = new DataView(eocd.buffer);
+  edv.setUint32(0,0x06054b50,true); edv.setUint16(4,0,true); edv.setUint16(6,0,true);
+  edv.setUint16(8,files.length,true); edv.setUint16(10,files.length,true);
+  edv.setUint32(12,centralSize,true); edv.setUint32(16,offset,true); edv.setUint16(20,0,true);
+  const out = new Uint8Array(offset + centralSize + eocd.length);
+  let p = 0;
+  for(let i=0;i<files.length;i++){
+    out.set(local[i],p); p += local[i].length;
+    out.set(files[i].data,p); p += files[i].data.length;
+  }
+  central.forEach(c=>{ out.set(c,p); p += c.length; });
+  out.set(eocd,p);
+  return out;
+}
+
+function escXml(s){ return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+// 生成单个段落（OOXML）
+function docxP(text, o){
+  o = o || {};
+  const font = o.font || '仿宋_GB2312';
+  const sz = o.size || 32;          // 半磅
+  const color = o.color || '000000';  // 正文/标题/落款等默认黑色，仅红头传 C00000
+  let rpr = `<w:rFonts w:ascii="${font}" w:eastAsia="${font}" w:hAnsi="${font}"/>`
+          + `<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>`
+          + `<w:color w:val="${color}"/>`;
+  if(o.bold)  rpr += `<w:b/><w:bCs/>`;
+  if(o.fitText) rpr += `<w:fitText w:val="${o.fitText}" w:id="1"/>`;
+  let ppr = '';
+  if(o.align) ppr += `<w:jc w:val="${o.align}"/>`;
+  const sp = [];
+  if(o.before!=null) sp.push(`w:before="${o.before}"`);
+  if(o.after!=null)  sp.push(`w:after="${o.after}"`);
+  if(o.line!=null)   sp.push(`w:line="${o.line}" w:lineRule="exact"`);
+  if(sp.length) ppr += `<w:spacing ${sp.join(' ')}/>`;
+  if(o.indent!=null) ppr += `<w:ind w:firstLine="${o.indent}"/>`;
+  if(o.pBdrTop)    ppr += `<w:pBdr><w:top w:val="single" w:sz="4" w:space="1" w:color="000000"/></w:pBdr>`;
+  if(o.pBdrBottom) ppr += `<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="C00000"/></w:pBdr>`;
+  const pPr = ppr ? `<w:pPr>${ppr}</w:pPr>` : '';
+  return `<w:p>${pPr}<w:r><w:rPr>${rpr}</w:rPr><w:t xml:space="preserve">${escXml(text)}</w:t></w:r></w:p>`;
+}
+
+function docxTable(tbl){
+  let rows = '';
+  tbl.forEach(row=>{
+    let cells = '';
+    row.forEach(cell=>{
+      cells += `<w:tc><w:tcPr><w:tcBorders>`
+             + `<w:top w:val="single" w:sz="4" w:space="0" w:color="000000"/>`
+             + `<w:left w:val="single" w:sz="4" w:space="0" w:color="000000"/>`
+             + `<w:bottom w:val="single" w:sz="4" w:space="0" w:color="000000"/>`
+             + `<w:right w:val="single" w:sz="4" w:space="0" w:color="000000"/></w:tcBorders>`
+             + `<w:tcMar><w:top w:w="40" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tcMar>`
+             + `</w:tcPr>`
+             + `<w:p><w:r><w:rPr><w:rFonts w:ascii="仿宋_GB2312" w:eastAsia="仿宋_GB2312" w:hAnsi="仿宋_GB2312"/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr><w:t xml:space="preserve">${escXml(cell)}</w:t></w:r></w:p></w:tc>`;
+    });
+    rows += `<w:tr>${cells}</w:tr>`;
+  });
+  return `<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblBorders>`
+       + `<w:top w:val="single" w:sz="4" w:space="0" w:color="000000"/>`
+       + `<w:left w:val="single" w:sz="4" w:space="0" w:color="000000"/>`
+       + `<w:bottom w:val="single" w:sz="4" w:space="0" w:color="000000"/>`
+       + `<w:right w:val="single" w:sz="4" w:space="0" w:color="000000"/>`
+       + `<w:insideH w:val="single" w:sz="4" w:space="0" w:color="000000"/>`
+       + `<w:insideV w:val="single" w:sz="4" w:space="0" w:color="000000"/></w:tblBorders></w:tblPr>${rows}</w:tbl>`;
+}
+
+function exportDocx(){
+  const isRed = $('optRed').checked;
+  const org = $('f_org').value.trim(), no = $('f_no').value.trim();
+  const meta = $('f_meta').value.trim(), title = $('f_title').value.trim();
+  const to = $('f_to').value.trim(), body = $('f_body').value;
+  const attach = $('f_attach').value.trim();
+  const signs = parseSigns($('f_signs').value);
+  const tables = parseTables($('f_tables').value);
+  const remark = $('f_remark').value.trim();
+  const copy = $('f_copy').value.trim(), printInfo = $('f_print').value.trim();
+
+  const P = [];
+  if(meta)            P.push(docxP(meta,{font:'仿宋_GB2312',size:28,align:'left',after:80}));
+  if(isRed && org)    P.push(docxP(org,{font:'方正小标宋简体',size:72,color:'C00000',bold:true,align:'distribute',fitText:8845,after:120}));
+  if(no)              P.push(docxP(no,{font:'仿宋_GB2312',size:32,align:'center',pBdrBottom:true,after:120}));
+  if(!isRed && no)    P.push(docxP('',{after:120}));
+  if(title)           P.push(docxP(title,{font:'方正小标宋简体',size:44,align:'center',before:120,after:160}));
+  if(to)              P.push(docxP(to+'：',{font:'仿宋_GB2312',size:32,after:80}));
+
+  splitBodySegments(body).forEach(seg=>{
+    let o = {font:'仿宋_GB2312',size:32,indent:640,line:600};
+    if(seg.cls==='lv1') o.font='黑体';
+    else if(seg.cls==='lv2') o.font='楷体_GB2312';
+    if(seg.cls==='lv3' || seg.cls==='lv_art') o.bold=true;   // 1. 与 第X条 仿宋加粗
+    P.push(docxP(seg.text,o));
+  });
+
+  tables.forEach(tbl=> P.push(docxTable(tbl)));
+
+  if(attach) P.push(docxP(attach,{font:'仿宋_GB2312',size:32,indent:480,before:120}));
+  signs.forEach(blk=> blk.forEach((l,li)=> P.push(docxP(l,{font:'仿宋_GB2312',size:32,align:'right',before:(li===0?200:0)}))));
+  if(remark)  P.push(docxP('（'+remark+'）',{font:'仿宋_GB2312',size:28,align:'left',before:80}));
+  if(copy)    P.push(docxP('抄送：'+copy,{font:'仿宋_GB2312',size:28,before:160,pBdrTop:true}));
+  if(printInfo) P.push(docxP(printInfo,{font:'仿宋_GB2312',size:28,pBdrBottom:true}));
+
+  const sectPr = `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>`
+    + `<w:pgMar w:top="2098" w:right="1474" w:bottom="1984" w:left="1587" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>`;
+
+  const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${P.join('')}${sectPr}</w:body></w:document>`;
+
+  const enc = new TextEncoder();
+  const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/></Types>`;
+  const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="word/settings.xml"/></Relationships>`;
+
+  const settings = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:view w:val="print"/><w:zoom w:percent="100"/></w:settings>`;
+
+  const zip = makeZip([
+    {name:'[Content_Types].xml', data:enc.encode(contentTypes)},
+    {name:'_rels/.rels', data:enc.encode(rels)},
+    {name:'word/document.xml', data:enc.encode(document)},
+    {name:'word/settings.xml', data:enc.encode(settings)},
+  ]);
+  const blob = new Blob([zip], {type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'});
+  saveFile(blob, ($('f_title').value||'公文')+'.docx', {description:'Word 文档', accept:{'application/vnd.openxmlformats-officedocument.wordprocessingml.document':['.docx']}});
+}
+
+// ——— 打印（调用浏览器打印对话框，可在对话框中“另存为 PDF”）———
+function printDoc(){
+  if(!$('page').innerHTML.trim()){ render(); }   // 尚未排版则先生成预览
+  alert('请下拉目标打印机选项，选择要使用的打印机。');
+  window.print();
+}
+
+function exportPdf(){
+  if(!$('page').innerHTML.trim()){ render(); }   // 尚未排版则先生成预览
+  alert('请下拉目标打印机选项，选择“另存为 PDF”。');
+  window.print();
+}
+
+// 本机字体检测：换电脑打开时提示缺哪些国标字体（双 canvas 度量对比，避免误报）
+function checkFonts(){
+  const items = [
+    {name:'方正小标宋简体', fam:'方正小标宋简体'},
+    {name:'仿宋_GB2312',    fam:'仿宋_GB2312'},
+    {name:'仿宋',           fam:'仿宋'},
+    {name:'黑体',           fam:'黑体'},
+    {name:'楷体_GB2312',    fam:'楷体_GB2312'},
+    {name:'楷体',           fam:'楷体'},
+    {name:'宋体',           fam:'宋体'}
+  ];
+  // 像素对照兜底：用「保证不存在的字体名」强制回退到系统默认，与目标字体渲染结果逐像素比较。
+  // 若目标字体装了，两者字形不同 → 有差异；若没装，两者都回退到同一默认 → 无差异。
+  // 关键：基准不能是 serif（会回退到宋体，与等宽中文字体宽度重合导致误报），必须用不存在字体名。
+  const PROBE = '"__font_probe_nonexistent_9f3a__"';
+  function installedByPixel(fam){
+    const txt = '中永排版Title0123';
+    const mk = fstr => {
+      const cv = document.createElement('canvas'); cv.width = 360; cv.height = 150;
+      const x = cv.getContext('2d');
+      x.font = fstr; x.fillStyle = '#000'; x.textBaseline = 'top';
+      x.fillText(txt, 6, 6);
+      return x.getImageData(0, 0, cv.width, cv.height).data;
+    };
+    const a = mk('64px ' + fam + ', ' + PROBE);   // 目标字体生效则用目标字体
+    const b = mk('64px ' + PROBE);                 // 强制回退系统默认
+    for(let i = 0; i < a.length; i += 4){ if(Math.abs(a[i] - b[i]) > 8) return true; }
+    return false;
+  }
+  function installed(name){
+    if(document.fonts && document.fonts.check){
+      try{
+        if(document.fonts.check('64px "' + name + '"') ||
+           document.fonts.check('64px "' + name + '", sans-serif')) return true;
+      }catch(e){}
+    }
+    return installedByPixel(name);
+  }
+  const miss = items.filter(it => !installed(it.fam)).map(it => it.name);
+  const el = $('fontWarn');
+  if(miss.length){
+    el.textContent = '⚠ 本机缺字体：' + miss.join('、') + '（将回退为宋体，建议安装国标字体以保证版式）';
+    el.style.display = 'inline-block';
+  } else {
+    el.style.display = 'none';
+  }
+}
+
+// 初始化
+checkFonts();
+loadSample();
+</script>
+</body>
+</html>
