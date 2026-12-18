@@ -3,7 +3,7 @@
 通过 WorkBuddy 在本地生成的代码、工具与项目的归档仓库，便于换机、重装或日后继续使用时快速找回。
 
 - 归档日期：2026-12-18
-- 关联私有仓库：`uostools-system`（报表审核系统、wb-dns-split、wb-browser-proxy-win，含内部环境信息，仅本人可见）
+- 关联私有仓库：`uostools-system`
 - 整理原则：只收录代码与可复用工具；工作文稿、凭据、运行数据、依赖与构建产物不纳入
 
 ## 目录索引
@@ -30,15 +30,6 @@
   `pylibs/`（约 189 MB，opencv / onnxruntime / OCR 模型等）、`build/`（约 192 MB）、`debs/`（约 2.6 MB）、`dist/`（离线 deb 约 57 MB）
 - 还原方法：把本目录放回原路径，将本机保留的 `pylibs/` 等目录放回；或补齐依赖后执行 `bash build-deb.sh` 重新打包。
 
-## 未纳入本仓库的内容
-
-- 报表审核系统、wb-dns-split、wb-browser-proxy-win：移至私有仓库 `uostools-system`
-- 一年级期中测试卷（3 个 HTML）：无复用价值，不收录
-- 工作文稿与汇报材料（与代码无关，且含内部信息）
-- 含凭据的签到与自动化脚本（如 `wb_sign/`，含令牌文件与日志）
-- 缓存、构建产物、依赖目录（`__pycache__`、`node_modules`、`pylibs`、`build`、`dist`、`.deb`）
-- 第三方项目与系统工具（如 LibreTV、dsh 等）
-- 敏感目录与本地技能配置
 
 ## 备注
 
