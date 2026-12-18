@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Rime Ice Update Check
+Comment=Check iDvel/rime-ice updates and ask before updating
+Exec=/usr/bin/rime-ice-update --auto
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Phase=Applications

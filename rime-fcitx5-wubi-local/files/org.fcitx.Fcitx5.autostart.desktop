@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Fcitx 5
+Comment=Input Method Framework
+Exec=/usr/libexec/rime-fcitx5-local/fcitx5-daemon
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-Phase=Applications
+X-GNOME-Autostart-Notify=false

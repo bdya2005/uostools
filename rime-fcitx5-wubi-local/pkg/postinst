@@ -1,0 +1,546 @@
+#!/bin/bash
+# rime-fcitx5-wubi-local postinst —— 通用版（UOS 20 arm64，任意普通用户）
+#
+# 1.1.0 相比 1.0.0 的变化：
+#   - fcitx5 前缀从 /home/nfra/opt/fcitx5-new 迁到系统级 /opt/fcitx5-new（所有用户共享）
+#   - 不再硬编码用户 nfra，改为遍历 /etc/passwd 里所有普通用户（uid 1000~59999）
+#   - 自动把用户的 ~/.xinputrc 切到本包自带的 im-config 方案 fcitx5wubi：
+#     GTK/QT 模块 ID 用 fcitx5，与预装 fcitx4 的 im-fcitx.so 完全隔离
+#   - 禁用系统 fcitx4 的自启项（用户级 ~/.config/autostart 覆盖）
+#   - 从 1.0.0 升级时：旧前缀目录（已随旧包删除变空）换成指向 /opt/fcitx5-new 的
+#     兼容软链，用户原有 ~/bin 个人脚本继续可用
+# 1.1.2 的变化（相对 1.1.0）：
+#   - fcitx5 全部组件按 /opt/fcitx5-new 前缀重新编译（修 1.1.0 ELF 字符串重定位
+#     破坏 tail-merged 字符串导致 StandardPath 少一级、Rime 落到空目录的问题）
+#   - Rime 方案列表只保留极点五笔（wubi86_jidian，默认）+ 雾凇拼音（rime_ice），默认简体（zh_trad）
+#   - 升级时自动迁移旧用户配置：更新 default.custom.yaml、重建 build、清理误建的
+#     ~/.local/share/rime
+#   - 全流程无 set -e，单项失败仅告警，尽量让 dpkg 配置阶段成功结束
+# 1.1.3 的变化：
+#   - 新增雾凇拼音自动更新（/usr/bin/rime-ice-update + /etc/rime-ice-update.conf +
+#     /etc/xdg/autostart/rime-ice-update.desktop）：登录后检查 iDvel/rime-ice，
+#     发现新版先弹窗询问，确认后才更新；只在用户目录里建状态目录，不主动拉取
+set -u
+
+PKG=rime-fcitx5-wubi-local
+PREFIX=/opt/fcitx5-new
+RIME_TPL=/usr/share/fcitx5-rime-local/rime-template
+FCITX_TPL=/usr/share/fcitx5-rime-local/fcitx5-config-template
+ACTION="${1:-}"
+OLDVER="${2:-}"
+
+info() { echo "$PKG: $*"; }
+warn() { echo "$PKG: 警告：$*" >&2; }
+
+[ "$ACTION" = "configure" ] || exit 0
+[ -n "$OLDVER" ] && info "正在从 $OLDVER 升级/重新配置"
+
+# ------------------------------------------------------------
+# 0. 基础工具
+# ------------------------------------------------------------
+RUNUSER=""
+for c in /usr/sbin/runuser /usr/bin/runuser /sbin/runuser; do
+    if [ -x "$c" ]; then RUNUSER="$c"; break; fi
+done
+
+run_as() {  # run_as <user> <cmd...>
+    local u="$1"; shift
+    if [ -n "$RUNUSER" ]; then
+        "$RUNUSER" -u "$u" -- "$@"
+    else
+        local q
+        q="$(printf '%q ' "$@")"
+        su -s /bin/bash "$u" -c "$q"
+    fi
+}
+
+# ------------------------------------------------------------
+# 1. 确保自编译 ELF 路径位于 UOS 验签白名单中
+# ------------------------------------------------------------
+WHITELIST_ENTRIES=(
+    "/opt/fcitx5-new"
+    "/opt/fcitx5-new/"
+    "/.opt/fcitx5-new"
+    "/.opt/fcitx5-new/"
+    "/usr/lib/aarch64-linux-gnu/gtk-3.0/3.0.0/immodules"
+    "/usr/lib/aarch64-linux-gnu/gtk-3.0/3.0.0/immodules/"
+    "/usr/lib/aarch64-linux-gnu/qt5/plugins/platforminputcontexts"
+    "/usr/lib/aarch64-linux-gnu/qt5/plugins/platforminputcontexts/"
+)
+
+WHITELIST_CHANGED=0
+
+update_whitelist() {
+    local f="$1" e need=0
+    [ -f "$f" ] || return 0
+    for e in "${WHITELIST_ENTRIES[@]}"; do
+        if ! grep -qxF -- "$e" "$f" 2>/dev/null; then
+            need=1
+            break
+        fi
+    done
+    [ "$need" -eq 0 ] && return 0
+    cp -a -- "$f" "${f}.bak-${PKG}-$(date +%Y%m%d-%H%M%S).$$" 2>/dev/null || true
+    for e in "${WHITELIST_ENTRIES[@]}"; do
+        if ! grep -qxF -- "$e" "$f" 2>/dev/null; then
+            if [ -s "$f" ] && [ -n "$(tail -c 1 "$f" 2>/dev/null)" ]; then
+                printf '\n' >> "$f"
+            fi
+            printf '%s\n' "$e" >> "$f"
+        fi
+    done
+    WHITELIST_CHANGED=1
+}
+
+update_whitelist /etc/deepin-elf-verify/whitelist
+update_whitelist /usr/share/deepin-elf-verify/whitelist
+
+if [ "$WHITELIST_CHANGED" -eq 1 ]; then
+    info "已补充 ELF 验签白名单条目（/opt/fcitx5-new 等）"
+    if command -v systemctl >/dev/null 2>&1; then
+        if systemctl restart deepin-elf-verify.service >/dev/null 2>&1; then
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+                systemctl is-active --quiet deepin-elf-verify.service && break
+                sleep 0.5
+            done
+            if ! systemctl is-active --quiet deepin-elf-verify.service; then
+                warn "deepin-elf-verify.service 当前不是 active，请稍后检查 systemctl status deepin-elf-verify"
+            fi
+        else
+            warn "重启 deepin-elf-verify.service 失败（本机若没有该服务可忽略）"
+        fi
+    fi
+fi
+
+# ------------------------------------------------------------
+# 2. 刷新 GTK 输入法模块缓存 / 桌面数据库
+# ------------------------------------------------------------
+refresh_gtk_cache() {
+    local qim="" c tmp
+    for c in \
+        /usr/lib/aarch64-linux-gnu/libgtk-3-0/gtk-query-immodules-3.0 \
+        /usr/bin/gtk-query-immodules-3.0 \
+        /usr/lib/aarch64-linux-gnu/gtk-3.0/gtk-query-immodules-3.0; do
+        if [ -x "$c" ]; then qim="$c"; break; fi
+    done
+    local cache=/usr/lib/aarch64-linux-gnu/gtk-3.0/3.0.0/immodules.cache
+    if [ -z "$qim" ]; then
+        warn "找不到 gtk-query-immodules-3.0，跳过 GTK 输入法模块缓存刷新"
+        return 0
+    fi
+    tmp="$(mktemp)" || return 0
+    if HOME=/root "$qim" > "$tmp" 2>/dev/null && grep -q 'im-fcitx5.so' "$tmp"; then
+        install -m 0644 "$tmp" "$cache" 2>/dev/null || warn "写入 $cache 失败"
+    else
+        warn "gtk-query-immodules-3.0 运行失败或未识别 im-fcitx5.so，保留旧缓存"
+    fi
+    rm -f "$tmp"
+}
+refresh_gtk_cache
+
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+fi
+
+# ------------------------------------------------------------
+# 3. 用户级配置处理
+# ------------------------------------------------------------
+# 只补缺失文件：保留用户已有配置/词库/installation.yaml/userdb/sync
+install_tree_missing() {  # <src> <dst> <uid> <gid>
+    local src="$1" dst="$2" uid="$3" gid="$4"
+    local p rel mode
+    while IFS= read -r -d '' p; do
+        rel="${p#"$src"/}"
+        if [ -e "$dst/$rel" ]; then
+            continue
+        fi
+        mode="$(stat -c %a "$p")"
+        install -d -o "$uid" -g "$gid" -m "$mode" "$dst/$rel"
+    done < <(find "$src" -mindepth 1 -type d -print0)
+    while IFS= read -r -d '' p; do
+        rel="${p#"$src"/}"
+        if [ -e "$dst/$rel" ]; then
+            continue
+        fi
+        mode="$(stat -c %a "$p")"
+        install -D -o "$uid" -g "$gid" -m "$mode" "$p" "$dst/$rel"
+    done < <(find "$src" -mindepth 1 -type f -print0)
+}
+
+ensure_dir_user() {  # <name> <dir> <uid> <gid>
+    local name="$1" dir="$2" uid="$3" gid="$4"
+    [ -d "$dir" ] && return 0
+    run_as "$name" mkdir -p "$dir" >/dev/null 2>&1 || {
+        mkdir -p "$dir" 2>/dev/null || return 0
+        chown "$uid:$gid" "$dir" 2>/dev/null || true
+    }
+}
+
+HAS_FCT_TEMPLATE=0
+[ -d "$RIME_TPL" ] && HAS_FCT_TEMPLATE=1
+
+setup_rime_installation() {  # <name> <uid> <gid> <home> <RHOME>
+    local name="$1" uid="$2" gid="$3" home="$4" rdir="$5"
+    local inst="$rdir/installation.yaml" tmp uuid now
+    [ -e "$inst" ] && return 0
+    uuid="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || true)"
+    [ -n "$uuid" ] || uuid="$(python3 -c 'import uuid;print(uuid.uuid4())' 2>/dev/null || true)"
+    [ -n "$uuid" ] || uuid="00000000-0000-4000-8000-$(date +%s)0000"
+    now="$(LC_ALL=C date '+%a %b %d %H:%M:%S %Y')"
+    tmp="$(mktemp)" || return 0
+    cat > "$tmp" <<EOF
+distribution_code_name: "fcitx-rime"
+distribution_name: Rime
+distribution_version: 5.1.2
+install_time: "$now"
+installation_id: $uuid
+rime_version: 1.8.5
+update_time: "$now"
+sync_dir: "$rdir/sync"
+EOF
+    if install -o "$uid" -g "$gid" -m 0644 "$tmp" "$inst" 2>/dev/null; then
+        info "[$name] 已生成新的 Rime installation.yaml（独立 installation_id）"
+    fi
+    rm -f "$tmp"
+}
+
+ensure_profile_block() {  # <name> <home> <uid> <gid>
+    local name="$1" home="$2" uid="$3" gid="$4"
+    local pf="$home/.profile" tmp
+    if [ -f "$pf" ] && grep -q '^# >>> fcitx5 rime' "$pf" 2>/dev/null; then
+        return 0
+    fi
+    tmp="$(mktemp)" || return 0
+    cat > "$tmp" <<'EOF'
+# >>> fcitx5 rime (added by rime-fcitx5-wubi-local) >>>
+export GTK_IM_MODULE=fcitx5
+export QT_IM_MODULE=fcitx5
+export XMODIFIERS=@im=fcitx
+export SDL_IM_MODULE=fcitx
+export GLFW_IM_MODULE=ibus
+export INPUT_METHOD=fcitx5
+# <<< fcitx5 rime <<<
+EOF
+    if [ -f "$pf" ]; then
+        if [ -s "$pf" ] && [ -n "$(tail -c 1 "$pf" 2>/dev/null)" ]; then
+            printf '\n' >> "$pf"
+        fi
+        cat "$tmp" >> "$pf"
+        chown "$uid:$gid" "$pf" 2>/dev/null || true
+    else
+        install -o "$uid" -g "$gid" -m 0644 "$tmp" "$pf" 2>/dev/null || true
+    fi
+    rm -f "$tmp"
+}
+
+ensure_environment_d() {  # <home> <uid> <gid>
+    local home="$1" uid="$2" gid="$3"
+    local f="$home/.config/environment.d/90-fcitx5.conf" tmp
+    [ -e "$f" ] && return 0
+    tmp="$(mktemp)" || return 0
+    cat > "$tmp" <<'EOF'
+GTK_IM_MODULE=fcitx5
+QT_IM_MODULE=fcitx5
+XMODIFIERS=@im=fcitx
+SDL_IM_MODULE=fcitx
+GLFW_IM_MODULE=ibus
+INPUT_METHOD=fcitx5
+EOF
+    install -o "$uid" -g "$gid" -m 0644 "$tmp" "$f" 2>/dev/null || true
+    rm -f "$tmp"
+}
+
+ensure_xinputrc() {  # <name> <home> <uid> <gid>
+    local name="$1" home="$2" uid="$3" gid="$4"
+    local xr="$home/.xinputrc" want="run_im fcitx5wubi" cur tmp
+    if [ ! -e "$xr" ]; then
+        tmp="$(mktemp)" || return 0
+        printf '%s\n' "$want" > "$tmp"
+        install -o "$uid" -g "$gid" -m 0644 "$tmp" "$xr" 2>/dev/null || true
+        rm -f "$tmp"
+        info "[$name] 已写入 $xr（$want）"
+        return 0
+    fi
+    cur="$(awk '/^[[:space:]]*run_im[[:space:]]+/ {print $2; exit}' "$xr" 2>/dev/null)"
+    case "$cur" in
+        fcitx5wubi)
+            return 0
+            ;;
+        fcitx5|fcitx|auto|default|"")
+            cp -a -- "$xr" "${xr}.bak-rime-fcitx5-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
+            tmp="$(mktemp)" || return 0
+            if [ -n "$cur" ]; then
+                sed -E 's|^([[:space:]]*run_im[[:space:]]+).*$|\1fcitx5wubi|' "$xr" > "$tmp"
+            else
+                cat "$xr" > "$tmp"
+                if [ -s "$tmp" ] && [ -n "$(tail -c 1 "$tmp" 2>/dev/null)" ]; then
+                    printf '\n' >> "$tmp"
+                fi
+                printf '%s\n' "$want" >> "$tmp"
+            fi
+            install -o "$uid" -g "$gid" -m 0644 "$tmp" "$xr" 2>/dev/null || true
+            rm -f "$tmp"
+            info "[$name] 已将 $xr 的输入法从 ${cur:-未设置} 切换为 fcitx5wubi"
+            ;;
+        *)
+            warn "[$name] $xr 当前为 run_im $cur，未自动修改（如需启用 fcitx5 请改为 $want）"
+            ;;
+    esac
+}
+
+migrate_user_dbus() {  # <name> <home> <uid> <gid>
+    local name="$1" home="$2" uid="$3" gid="$4"
+    local f="$home/.local/share/dbus-1/services/org.fcitx.Fcitx5.service" tmp
+    [ -f "$f" ] || return 0
+    grep -q '^Exec=/usr/libexec/rime-fcitx5-local/fcitx5-daemon$' "$f" 2>/dev/null && return 0
+    cp -a -- "$f" "${f}.bak-rime-fcitx5-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
+    tmp="$(mktemp)" || return 0
+    sed -E 's|^Exec=.*$|Exec=/usr/libexec/rime-fcitx5-local/fcitx5-daemon|' "$f" > "$tmp"
+    install -o "$uid" -g "$gid" -m 0644 "$tmp" "$f" 2>/dev/null || true
+    rm -f "$tmp"
+    info "[$name] 已把用户级 D-Bus 服务 Exec 迁移到 /usr/libexec/rime-fcitx5-local/fcitx5-daemon"
+}
+
+disable_fcitx4_autostart() {  # <name> <home> <uid> <gid>
+    local name="$1" home="$2" uid="$3" gid="$4"
+    local f base dst tmp
+    for f in /etc/xdg/autostart/*.desktop; do
+        [ -f "$f" ] || continue
+        base="$(basename "$f")"
+        case "$base" in
+            *fcitx5*|*Fcitx5*) continue ;;
+            *fcitx*|*Fcitx*) ;;
+            *) continue ;;
+        esac
+        dst="$home/.config/autostart/$base"
+        if [ -f "$dst" ] && grep -qi '^Hidden=true' "$dst" 2>/dev/null; then
+            continue
+        fi
+        [ -f "$dst" ] && cp -a -- "$dst" "${dst}.bak-rime-fcitx5-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
+        tmp="$(mktemp)" || continue
+        cat > "$tmp" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$base (disabled)
+Comment=system fcitx4 autostart, disabled by rime-fcitx5-wubi-local
+Exec=/bin/true
+Hidden=true
+X-GNOME-Autostart-enabled=false
+NoDisplay=true
+EOF
+        if install -o "$uid" -g "$gid" -m 0644 "$tmp" "$dst" 2>/dev/null; then
+            info "[$name] 已禁用 fcitx4 自启项：$base"
+        fi
+        rm -f "$tmp"
+    done
+}
+
+compat_old_prefix() {  # <name> <home> <uid> <gid>
+    local name="$1" home="$2" uid="$3" gid="$4"
+    local old="$home/opt/fcitx5-new"
+    [ -d "$old" ] || return 0
+    [ -L "$old" ] && return 0
+    # 旧前缀里若还有任何普通文件（用户自己放的），不动它
+    if [ -n "$(find "$old" -type f 2>/dev/null | head -n 1)" ]; then
+        return 0
+    fi
+    find "$old" -depth -type d -empty -delete 2>/dev/null || true
+    [ -e "$old" ] && return 0
+    if ln -s "$PREFIX" "$old" 2>/dev/null; then
+        chown -h "$uid:$gid" "$old" 2>/dev/null || true
+        info "[$name] 旧前缀目录已清空，建立兼容软链 $old -> $PREFIX"
+    fi
+}
+
+migrate_rime_111() {  # <name> <uid> <gid> <home> <rdir>
+    local name="$1" uid="$2" gid="$3" home="$4" rdir="$5"
+    local bad="$home/.local/share/rime"
+    local dcy="$rdir/default.custom.yaml" tpl="$RIME_TPL/default.custom.yaml"
+    local bd="$rdir/build/default.yaml" ts need=0
+
+    # 1.1.0 的 ELF 重定位缺陷曾让 fcitx5-rime 误用 ~/.local/share/rime（空壳目录，
+    # 里面只有自动生成的 luna_pinyin/stroke 数据和 build/）。仅当确认不是用户自己的
+    # Rime 目录时才清理：备份改名而非直接删除。
+    if [ -d "$bad" ] && [ ! -L "$bad" ]; then
+        if [ -f "$bad/default.custom.yaml" ] || [ -f "$bad/wubi86_jidian.schema.yaml" ]; then
+            :
+        else
+            ts="$(date +%Y%m%d-%H%M%S)"
+            if mv "$bad" "$bad.bak-rime-fcitx5-$ts" 2>/dev/null; then
+                info "[$name] 已移走 1.1.0 缺陷误建的 ~/.local/share/rime（备份：rime.bak-rime-fcitx5-$ts）"
+            else
+                rm -rf "$bad" 2>/dev/null || true
+                info "[$name] 已清理 1.1.0 缺陷误建的 ~/.local/share/rime"
+            fi
+        fi
+    fi
+
+    # 1.1.2 的 Rime 配置：方案列表只保留极点五笔 + 雾凇拼音、默认简体。
+    # 老版本默认模板没有 1.1.2 标记 —— 备份后覆盖；用户自己写的（带标记）不动。
+    if [ -f "$tpl" ] && ! grep -q 'rime-fcitx5-wubi-local-managed: 1.1.2' "$dcy" 2>/dev/null; then
+        ts="$(date +%Y%m%d-%H%M%S)"
+        if [ -f "$dcy" ]; then
+            cp -a "$dcy" "$dcy.bak-$ts" 2>/dev/null \
+                && chown "$uid:$gid" "$dcy.bak-$ts" 2>/dev/null || true
+            info "[$name] 旧 Rime 配置已备份为 default.custom.yaml.bak-$ts"
+        fi
+        install -o "$uid" -g "$gid" -m 0644 "$tpl" "$dcy" 2>/dev/null \
+            && info "[$name] 已更新 Rime 配置：极点五笔 + 雾凇拼音，默认简体"
+        need=1
+    fi
+
+    # 旧的构建缓存/上次选中方案若还是多方案或非五笔，清掉让部署重来
+    if [ -f "$bd" ]; then
+        local n_schemas
+        n_schemas="$(grep -c '^  - schema:' "$bd" 2>/dev/null || true)"
+        if ! grep -q 'schema: wubi86_jidian' "$bd" 2>/dev/null \
+           || ! grep -q 'schema: rime_ice' "$bd" 2>/dev/null \
+           || [ "${n_schemas:-0}" -ne 2 ]; then
+            need=1
+        fi
+    fi
+    if [ -f "$rdir/user.yaml" ] \
+       && ! grep -Eq 'previously_selected_schema: (wubi86_jidian|rime_ice)' "$rdir/user.yaml" 2>/dev/null; then
+        rm -f "$rdir/user.yaml" 2>/dev/null || true
+        need=1
+    fi
+    if [ "$need" -eq 1 ]; then
+        rm -rf "$rdir/build" 2>/dev/null || true
+        rm -f "$rdir/user.yaml" 2>/dev/null || true
+    fi
+}
+
+deploy_rime_if_needed() {  # <name> <home> <uid> <gid> <RHOME>
+    local name="$1" home="$2" uid="$3" gid="$4" rdir="$5"
+    [ -s "$rdir/build/default.yaml" ] && return 0
+    [ -x "$PREFIX/bin/rime_deployer" ] || return 0
+    info "[$name] 首次部署 Rime 索引（可能需要 1~2 分钟）..."
+    if run_as "$name" env HOME="$home" LD_LIBRARY_PATH="$PREFIX/lib" \
+            RIME_USER_DATA_DIR="$rdir" \
+            timeout 300 "$PREFIX/bin/rime_deployer" --build "$rdir" "$rdir" "$rdir/build" \
+            >/dev/null 2>&1; then
+        info "[$name] Rime 部署完成"
+    else
+        warn "[$name] Rime 部署失败或超时，首次启动输入法时会自动重试"
+    fi
+}
+
+user_has_graphical_session() {  # <uid>
+    local uid="$1" p line
+    for p in /proc/[0-9]*; do
+        [ -d "$p" ] || continue
+        [ "$(stat -c %u "$p" 2>/dev/null || echo -1)" = "$uid" ] || continue
+        [ -r "$p/environ" ] || continue
+        if tr '\0' '\n' < "$p/environ" 2>/dev/null | grep -qE '^(DISPLAY|WAYLAND_DISPLAY)='; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+restart_user_fcitx5() {  # <name> <uid> <home>
+    local name="$1" uid="$2" home="$3"
+    local runtime="/run/user/$uid" bus="" pids i
+    [ -S "$runtime/bus" ] && bus="unix:path=$runtime/bus"
+
+    # 先停旧进程（旧前缀或新前缀，comm 都是 fcitx5）
+    pids="$(pgrep -u "$uid" -x fcitx5 2>/dev/null || true)"
+    if [ -n "$pids" ] && [ -n "$bus" ] && command -v dbus-send >/dev/null 2>&1; then
+        run_as "$name" env HOME="$home" XDG_RUNTIME_DIR="$runtime" \
+            DBUS_SESSION_BUS_ADDRESS="$bus" \
+            dbus-send --session --print-reply --dest=org.fcitx.Fcitx5 \
+            /controller org.fcitx.Fcitx.Controller1.Exit >/dev/null 2>&1 || true
+        sleep 1
+    fi
+    if pgrep -u "$uid" -x fcitx5 >/dev/null 2>&1; then
+        pkill -u "$uid" -x fcitx5 2>/dev/null || true
+        sleep 0.5
+        pkill -u "$uid" -9 -x fcitx5 2>/dev/null || true
+    fi
+
+    # 无图形会话就不自动拉起（避免 SSH/远程安装场景误启动）
+    if [ -z "$bus" ] || ! user_has_graphical_session "$uid"; then
+        info "[$name] 未检测到活动图形会话，下次登录后自动启动 fcitx5"
+        return 0
+    fi
+    if ! command -v dbus-send >/dev/null 2>&1; then
+        warn "[$name] 缺少 dbus-send，无法自动启动 fcitx5；请注销重新登录"
+        return 0
+    fi
+    # 通过用户会话 D-Bus 自激活启动（dbus-daemon 会把会话的 DISPLAY/WAYLAND_DISPLAY 带过去）
+    run_as "$name" env HOME="$home" XDG_RUNTIME_DIR="$runtime" \
+        DBUS_SESSION_BUS_ADDRESS="$bus" \
+        dbus-send --session --print-reply --dest=org.fcitx.Fcitx5 \
+        /controller org.fcitx.Fcitx.Controller1.CurrentInputMethod >/dev/null 2>&1 || true
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        sleep 0.5
+        pgrep -u "$uid" -x fcitx5 >/dev/null 2>&1 && break
+    done
+    if pgrep -u "$uid" -x fcitx5 >/dev/null 2>&1; then
+        info "[$name] fcitx5 已启动/重启"
+    else
+        warn "[$name] fcitx5 未能自动启动，请注销重新登录或手动运行 /usr/bin/fcitx5"
+    fi
+}
+
+setup_user() {  # <name> <uid> <gid> <home>
+    local name="$1" uid="$2" gid="$3" home="$4"
+    local rdir="$home/.local/share/fcitx5/rime"
+    info "[$name] 初始化用户配置（$home）"
+
+    ensure_dir_user "$name" "$home/.local/share/fcitx5" "$uid" "$gid"
+    ensure_dir_user "$name" "$rdir" "$uid" "$gid"
+    ensure_dir_user "$name" "$home/.config/fcitx5/conf" "$uid" "$gid"
+    ensure_dir_user "$name" "$home/.config/rime-sync" "$uid" "$gid"
+    ensure_dir_user "$name" "$home/.local/share/rime-sync" "$uid" "$gid"
+    ensure_dir_user "$name" "$home/.local/share/rime-ice-update" "$uid" "$gid"
+    ensure_dir_user "$name" "$home/.config/autostart" "$uid" "$gid"
+    ensure_dir_user "$name" "$home/.config/environment.d" "$uid" "$gid"
+
+    chmod 700 "$home/.config/fcitx5" "$home/.config/fcitx5/conf" "$home/.config/rime-sync" 2>/dev/null || true
+    chown "$uid:$gid" "$home/.local/share/fcitx5" "$rdir" "$home/.config/fcitx5" \
+        "$home/.config/fcitx5/conf" "$home/.config/rime-sync" "$home/.local/share/rime-sync" \
+        "$home/.local/share/rime-ice-update" \
+        "$home/.config/autostart" "$home/.config/environment.d" 2>/dev/null || true
+
+    if [ "$HAS_FCT_TEMPLATE" -eq 1 ]; then
+        install_tree_missing "$RIME_TPL" "$rdir" "$uid" "$gid"
+        install_tree_missing "$FCITX_TPL" "$home/.config/fcitx5" "$uid" "$gid"
+    fi
+
+    setup_rime_installation "$name" "$uid" "$gid" "$home" "$rdir"
+    ensure_profile_block "$name" "$home" "$uid" "$gid"
+    ensure_environment_d "$home" "$uid" "$gid"
+    ensure_xinputrc "$name" "$home" "$uid" "$gid"
+    migrate_user_dbus "$name" "$home" "$uid" "$gid"
+    disable_fcitx4_autostart "$name" "$home" "$uid" "$gid"
+    compat_old_prefix "$name" "$home" "$uid" "$gid"
+
+    # 停掉该用户会话里残留的 fcitx4 进程（自启已禁用，避免继续抢占）
+    pkill -u "$uid" -x fcitx 2>/dev/null || true
+    pkill -u "$uid" -x fcitx-helper 2>/dev/null || true
+
+    migrate_rime_111 "$name" "$uid" "$gid" "$home" "$rdir"
+    deploy_rime_if_needed "$name" "$home" "$uid" "$gid" "$rdir"
+    restart_user_fcitx5 "$name" "$uid" "$home"
+}
+
+if [ "$HAS_FCT_TEMPLATE" -eq 0 ]; then
+    warn "找不到模板目录 $RIME_TPL，跳过用户配置初始化"
+fi
+
+while IFS=: read -r name _ uid gid _ home shell; do
+    [ -n "${uid:-}" ] || continue
+    [ -n "${home:-}" ] || continue
+    case "$shell" in
+        */nologin|*/false|*/sync) continue ;;
+    esac
+    case "$home" in
+        /|/nonexistent|/dev/null) continue ;;
+    esac
+    [ -d "$home" ] || continue
+    setup_user "$name" "$uid" "$gid" "$home"
+done < <(awk -F: '$3 >= 1000 && $3 < 60000 {print}' /etc/passwd)
+
+info "配置完成。若输入法未立即生效，请注销并重新登录一次。"
+exit 0

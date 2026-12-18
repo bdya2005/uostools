@@ -1,0 +1,15 @@
+# rime-fcitx5-wubi-local: X11 会话启动时的最后一道保险
+#
+# im-config 的 70im-config_launch 按 ~/.xinputrc 设置环境变量，但若用户
+# ~/.profile 已经 export 过输入法变量，70im-config_launch 会跳过 source，
+# 环境里可能残留旧的 fcitx4 变量。本文件排在 70 之后执行，把输入法环境
+# 统一钉到 fcitx5 的模块 ID 上（与 fcitx4 的 fcitx 模块隔离）。
+# 若用户明确设置了 RIME_FCITX5_SKIP_ENV=1，则不动环境。
+
+if [ "${RIME_FCITX5_SKIP_ENV:-0}" != "1" ]; then
+    export XMODIFIERS=@im=fcitx
+    export GTK_IM_MODULE=fcitx5
+    export QT_IM_MODULE=fcitx5
+    export SDL_IM_MODULE=fcitx
+    export INPUT_METHOD=fcitx5
+fi

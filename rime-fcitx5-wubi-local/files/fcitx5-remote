@@ -1,0 +1,5 @@
+#!/bin/sh
+# 方便在终端直接使用 fcitx5-remote，实际调用前缀内的版本。
+PREFIX=/opt/fcitx5-new
+export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$PREFIX/bin/fcitx5-remote" "$@"

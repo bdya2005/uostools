@@ -1,0 +1,28 @@
+# rime-fcitx5-wubi-local: fcitx5 + Rime (rime-ice / wubi86_jidian)
+# vim: set sts=4 expandtab:
+#
+# 为什么单独提供一份 im-config 方案，而不是直接用系统的 23_fcitx5.rc：
+#   系统 23_fcitx5.rc 在 phase 1 设置的是 GTK_IM_MODULE=fcitx / QT_IM_MODULE=fcitx，
+#   而这个模块 ID 在预装了 fcitx4 的 UOS 机器上会被系统自带的 im-fcitx.so（fcitx4）
+#   占用，GTK/Qt 程序会去连 fcitx4 的 D-Bus，导致打不出字（甚至把 fcitx4 拉起来）。
+#   本方案的模块 ID 统一用 fcitx5（im-fcitx5.so / libfcitx5platforminputcontextplugin.so
+#   都注册了 fcitx5 这个 ID），与 fcitx4 完全隔离。
+
+if [ "$IM_CONFIG_PHASE" = 2 ]; then
+    # /usr/bin/fcitx5 是本包提供的转发器：转到 /usr/libexec/rime-fcitx5-local/fcitx5-daemon
+    # （带 --disable wayland、写日志、脱离终端）。
+    /usr/bin/fcitx5 -d 2> /dev/null
+fi
+
+if [ "$IM_CONFIG_PHASE" = 1 ]; then
+    # XIM 名沿用 fcitx（fcitx5 的 xim 服务名就是 fcitx）
+    XMODIFIERS=@im=fcitx
+
+    # GTK/Qt 模块 ID 用 fcitx5，避免撞 fcitx4 的 im-fcitx.so
+    GTK_IM_MODULE=fcitx5
+    QT_IM_MODULE=fcitx5
+    SDL_IM_MODULE=fcitx
+    CLUTTER_IM_MODULE=xim
+    GLFW_IM_MODULE=ibus
+    INPUT_METHOD=fcitx5
+fi

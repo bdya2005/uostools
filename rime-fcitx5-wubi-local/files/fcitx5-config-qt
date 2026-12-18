@@ -1,0 +1,140 @@
+#!/bin/bash
+# fcitx5-config-qt —— 轻量图形配置入口（zenity 版）
+# 本机缺 libkf5*-dev，编不了官方 Qt 配置工具，此处提供常用操作菜单。
+# 由 /opt/fcitx5-new/bin/fcitx5-configtool（或 /usr/bin/fcitx5-configtool）调用。
+#
+# 排版/可读性要点（都是踩过的坑）：
+#  1) 两列（代码 + 说明）+ --hide-column=1：只显一列长文本，第二列不会被窗口裁掉
+#  2) print-column 默认 1，输出代码列，便于 case 精确匹配，不受中文标签改动影响
+#  3) GTK_THEME=Adwaita：deepin 主题会把 GtkTreeView 行文字染成浅灰，几乎看不清
+#  4) 结果窗只吃 stdout，stderr 一律落盘：librime 会往 stderr 吐大量日志
+#     （registering component / loading config file / merging snapshot file …），
+#     混进窗口就把我们自己的结论行淹没了。日志路径固定，需要时自己看。
+
+export LD_LIBRARY_PATH="/opt/fcitx5-new/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export GTK_THEME="${GTK_THEME:-Adwaita}"
+
+BIN="/opt/fcitx5-new/bin"
+ZENITY="${ZENITY:-zenity}"
+RIME_SYNC="/usr/bin/rime-sync"
+RUN_LOG="$HOME/.local/share/rime-sync/last-run.log"
+WEBDAV_MASK='s|^远端：.*|远端：（WebDAV 地址已隐去）|'
+
+mkdir -p "$(dirname "$RUN_LOG")"
+
+state() {
+    case "$("$BIN/fcitx5-remote" 2>/dev/null)" in
+        0) echo "未激活" ;;
+        1) echo "英文" ;;
+        2) echo "中文" ;;
+        *) echo "未运行" ;;
+    esac
+}
+
+# run_task 标题 命令...   —— 只显示 stdout，stderr 落盘并提炼摘要
+run_task() {
+    local title="$1"; shift
+    local out rc extra body
+    out=$("$@" 2>"$RUN_LOG"); rc=$?
+    out=$(printf '%s\n' "$out" | sed "$WEBDAV_MASK")
+    body="$out"
+    # 底层日志翻译成中文短句：librime 的原始行太长（含完整路径），
+    # text-info 不换行、超宽直接被右侧裁掉，所以这里只留文件名并前置设备短号
+    extra=$(grep -E 'merging snapshot file|synchronize user dict|entries merged' "$RUN_LOG" 2>/dev/null \
+        | sed -E 's#^.*merging snapshot file: .*sync/([0-9a-f]{8})[^/]*/([^/]+)$#  合并快照 \1…/\2#;
+                  s#^.*merging snapshot file: .*/([^/]+)$#  合并快照 \1#;
+                  s#^.*synchronize user dict "([^"]+)".*$#  合并词库 \1#;
+                  s#^.*total (-?[0-9]+) entries merged.*$#  合并词条计数 \1（rime 自身计数溢出，可忽略）#' \
+        | tail -8)
+    if [ -n "$extra" ]; then
+        body="$body
+
+—— 底层日志摘要 ——
+$extra"
+    fi
+    if [ "$rc" -ne 0 ]; then
+        body="$body
+
+【失败】退出码 $rc
+完整日志：$RUN_LOG"
+    else
+        body="$body
+
+【完成】$(date '+%Y-%m-%d %H:%M:%S')
+完整日志：$RUN_LOG"
+    fi
+    printf '%s\n' "$body" | "$ZENITY" --text-info --title="$title" \
+        --width=760 --height=470 2>/dev/null
+}
+
+show_text() {  # 标题 内容
+    printf '%s\n' "$2" | "$ZENITY" --text-info --title="$1" \
+        --width=560 --height=300 2>/dev/null
+}
+
+# 兜底归一化：zenity 正常返回代码列（ST/RL/…），但若某些版本返回的是
+# 可见标签文字，这里用关键词映射回代码，避免"点了没反应"。
+norm() {
+    case "$1" in
+        ST|*输入法状态*) echo ST ;;
+        RL|*重载*)       echo RL ;;
+        RS|*重启*)       echo RS ;;
+        SY|*同步词库*)   echo SY ;;
+        UP|*仅上传*)     echo UP ;;
+        SS|*同步状态*)   echo SS ;;
+        OF|*fcitx5*目录*) echo OF ;;
+        OR|*rime*目录*)   echo OR ;;
+        *) echo "" ;;
+    esac
+}
+
+while true; do
+    choice=$("$ZENITY" --list --title="fcitx5 配置" \
+        --width=780 --height=520 \
+        --text="<b>当前状态：$(state)</b>\n\n选一项后点「执行」。" \
+        --ok-label="执行" --cancel-label="关闭" \
+        --hide-column=1 --print-column=1 \
+        --column="代码" --column="操作" \
+        "ST" "输入法状态　　　查看中英状态、当前方案、切换键" \
+        "RL" "重载全局配置　　重新读取 fcitx5 配置，不动输入法" \
+        "RS" "重启输入法　　　完全重启 fcitx5，约 3 秒" \
+        "SY" "同步词库　　　　拉取 → 合并 → 上传，会短暂停输入法" \
+        "UP" "仅上传词库　　　只把本机快照传到网盘" \
+        "SS" "查看同步状态　　不下载不上传，只看远端有什么" \
+        "RI" "检查雾凇拼音更新　联网检查 iDvel/rime-ice，有新版先询问再更新" \
+        "OF" "打开 fcitx5 配置目录　　~/.config/fcitx5" \
+        "OR" "打开 rime 配置目录　　　~/.local/share/fcitx5/rime" \
+        2>/dev/null) || exit 0
+
+    [ -z "$choice" ] && exit 0
+    choice=$(norm "$choice")
+    [ -z "$choice" ] && continue
+
+    case "$choice" in
+        ST)
+            show_text "输入法状态" "中英状态：$(state)
+当前输入法：$("$BIN/fcitx5-remote" -n 2>/dev/null || echo 未知)
+切换键：Ctrl+Space
+主题：default，第 1 项蓝字 #0055dd
+词库目录：~/.local/share/fcitx5/rime"
+            ;;
+        RL)
+            "$BIN/fcitx5-remote" -r 2>/dev/null
+            "$ZENITY" --info --title="完成" --width=360 \
+                --text="全局配置已重载。" 2>/dev/null
+            ;;
+        RS)
+            dbus-send --session --print-reply --dest=org.fcitx.Fcitx5 /controller \
+                org.fcitx.Fcitx.Controller1.Restart >/dev/null 2>&1
+            sleep 3
+            "$ZENITY" --info --title="完成" --width=360 \
+                --text="输入法已重启。\n当前状态：$(state)" 2>/dev/null
+            ;;
+        SY) run_task "同步结果（拉取 → 合并 → 上传）" "$RIME_SYNC" ;;
+        UP) run_task "上传结果" "$RIME_SYNC" --push ;;
+        SS) run_task "同步状态（只看不动）" "$RIME_SYNC" --status ;;
+        RI) run_task "雾凇拼音更新" /usr/bin/rime-ice-update --ask ;;
+        OF) xdg-open "$HOME/.config/fcitx5" >/dev/null 2>&1 ;;
+        OR) xdg-open "$HOME/.local/share/fcitx5/rime" >/dev/null 2>&1 ;;
+    esac
+done

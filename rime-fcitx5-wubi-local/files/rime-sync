@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+rime-sync —— Rime 用户词库多端同步（WebDAV，无需挂载、无需 root）
+
+为什么要停输入法：
+  librime 1.4 的只读打开仍会独占 LevelDB 锁，fcitx 运行期间外部进程无法合并
+  用户词库（报 "Error opening db ... read-only"）。因此流程为：
+      下载远端 → 停 fcitx → 合并词库 → 上传远端 → 启动 fcitx
+  整个过程约 3~5 秒，输入法会短暂中断。
+
+用法（请在普通终端中运行，不要在输入法正打字时运行）：
+  rime-sync             # 完整同步
+  rime-sync --pull      # 仅下载远端词库文件
+  rime-sync --push      # 仅上传本机词库文件（不停输入法）
+  rime-sync --status    # 只看状态
+
+依赖：python3（系统自带）
+"""
+
+import os
+import sys
+import json
+import time
+import base64
+import signal
+import urllib.request
+import urllib.parse
+import urllib.error
+import subprocess
+import xml.etree.ElementTree as ET
+
+CONFIG = os.path.expanduser("~/.config/rime-sync/config.json")
+RIME_DIR = os.path.expanduser("~/.local/share/fcitx5/rime")
+INSTALLATION = os.path.join(RIME_DIR, "installation.yaml")
+LOG_DIR = os.path.expanduser("~/.local/share/rime-sync")
+FCITX5_BIN = "/opt/fcitx5-new/bin"
+FCITX5_REMOTE = os.path.join(FCITX5_BIN, "fcitx5-remote")
+FCITX5_LIB = "/opt/fcitx5-new/lib"
+RIME_DICT_MANAGER = os.path.join(FCITX5_BIN, "rime_dict_manager")
+
+
+def die(msg, code=1):
+    print("错误：" + msg, file=sys.stderr)
+    sys.exit(code)
+
+
+def load_config():
+    if not os.path.exists(CONFIG):
+        die("缺少凭据文件 " + CONFIG)
+    with open(CONFIG, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    for k in ("url", "user", "pass"):
+        if not cfg.get(k):
+            die("凭据文件缺少字段：" + k)
+    return cfg
+
+
+def read_installation():
+    if not os.path.exists(INSTALLATION):
+        die("缺少 installation.yaml")
+    data = {}
+    with open(INSTALLATION, "r", encoding="utf-8") as f:
+        for line in f:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                data[k.strip()] = v.strip().strip('"').strip("'")
+    if not data.get("sync_dir"):
+        die("installation.yaml 未配置 sync_dir")
+    if not data.get("installation_id"):
+        die("installation.yaml 缺少 installation_id")
+    return data
+
+
+class Dav:
+    def __init__(self, cfg):
+        self.base = cfg["url"].rstrip("/") + "/rime-sync/"
+        token = base64.b64encode(
+            ("%s:%s" % (cfg["user"], cfg["pass"])).encode("utf-8")
+        ).decode("ascii")
+        self.auth = "Basic " + token
+
+    def _url(self, rel=""):
+        return urllib.parse.urljoin(self.base, urllib.parse.quote(rel))
+
+    def request(self, method, rel="", depth=None, data=None):
+        req = urllib.request.Request(self._url(rel), data=data, method=method)
+        req.add_header("Authorization", self.auth)
+        if depth is not None:
+            req.add_header("Depth", str(depth))
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+        except Exception as e:
+            return 0, str(e).encode()
+
+    def mkcol(self, rel):
+        code, _ = self.request("PROPFIND", rel, depth=0)
+        if code == 207:
+            return True
+        code, _ = self.request("MKCOL", rel)
+        return code in (201, 405)
+
+    def list(self, rel=""):
+        code, body = self.request("PROPFIND", rel, depth=1)
+        if code != 207:
+            return [], []
+        dirs, files = [], []
+        try:
+            root = ET.fromstring(body)
+        except ET.ParseError:
+            return [], []
+        base_path = urllib.parse.urlparse(self._url(rel)).path
+        for el in root.iter():
+            if not el.tag.endswith("href"):
+                continue
+            href = urllib.parse.unquote(el.text or "")
+            if not href.startswith(base_path):
+                continue
+            name = href[len(base_path):].strip("/")
+            if not name or "/" in name:
+                continue
+            (dirs if href.endswith("/") else files).append(name)
+        return dirs, files
+
+    def get(self, rel):
+        code, body = self.request("GET", rel)
+        return body if code == 200 else None
+
+    def put(self, rel, data):
+        code, _ = self.request("PUT", rel, data=data)
+        return code in (200, 201, 204)
+
+    def delete(self, rel):
+        code, _ = self.request("DELETE", rel)
+        return code in (200, 204, 404)
+
+
+def run(cmd, **kw):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=30, **kw)
+    except Exception:
+        return None
+
+
+def fcitx_running():
+    # fcitx5-remote 退出码：0=未激活 1=英文 2=中文，三者都说明进程存活
+    r = run([FCITX5_REMOTE])
+    return r is not None and r.returncode in (0, 1, 2)
+
+
+def stop_fcitx():
+    """尝试停止 fcitx，返回是否已停止"""
+    run(["dbus-send", "--session", "--print-reply", "--dest=org.fcitx.Fcitx5",
+         "/controller", "org.fcitx.Fcitx.Controller1.Exit"])
+    time.sleep(2)
+    if not fcitx_running():
+        return True
+    run(["pkill", "-x", "fcitx5"])
+    for _ in range(10):
+        time.sleep(0.5)
+        if not fcitx_running():
+            return True
+    return not fcitx_running()
+
+
+def start_fcitx():
+    if fcitx_running():
+        return True
+    run(["dbus-send", "--session", "--print-reply", "--dest=org.fcitx.Fcitx5",
+         "/controller", "org.fcitx.Fcitx.Controller1.CurrentInputMethod"])
+    time.sleep(3)
+    return fcitx_running()
+
+
+def pull(dav, local_sync, status_only=False):
+    dav.mkcol("")
+    dev_dirs, _ = dav.list("")
+    total = 0
+    for dev in dev_dirs:
+        _, files = dav.list(dev + "/")
+        target = os.path.join(local_sync, dev)
+        os.makedirs(target, exist_ok=True)
+        for fn in files:
+            if not fn.endswith(".userdb.txt"):
+                continue
+            if status_only:
+                print("  远端存在：%s/%s" % (dev, fn))
+                continue
+            data = dav.get(dev + "/" + fn)
+            if data is None:
+                continue
+            with open(os.path.join(target, fn), "wb") as f:
+                f.write(data)
+            total += 1
+    print("远端设备数：%d，已拉取文件：%d" % (len(dev_dirs), total))
+    return total
+
+
+def push(dav, local_sync, my_id):
+    my_dir = os.path.join(local_sync, my_id)
+    if not os.path.isdir(my_dir):
+        print("本机尚无词库文件，跳过上传")
+        return 0
+    dav.mkcol(my_id)
+    n = 0
+    for fn in sorted(os.listdir(my_dir)):
+        if not fn.endswith(".userdb.txt"):
+            continue
+        with open(os.path.join(my_dir, fn), "rb") as f:
+            if dav.put(my_id + "/" + fn, f.read()):
+                n += 1
+                print("  已上传：%s" % fn)
+            else:
+                print("  上传失败：%s" % fn, file=sys.stderr)
+    return n
+
+
+def merge(local_sync):
+    """停 fcitx → rime_dict_manager -s → 启 fcitx"""
+    was_running = fcitx_running()
+    if was_running:
+        print("停止输入法 ...")
+        if not stop_fcitx():
+            print("警告：未能停止 fcitx，合并可能失败", file=sys.stderr)
+    print("合并词库 ...")
+    _env = dict(os.environ)
+    _env["LD_LIBRARY_PATH"] = FCITX5_LIB + (":" + _env["LD_LIBRARY_PATH"] if _env.get("LD_LIBRARY_PATH") else "")
+    _env["RIME_USER_DATA_DIR"] = RIME_DIR
+    r = run([RIME_DICT_MANAGER, "-s"], cwd=RIME_DIR, env=_env)
+    ok = r is not None and r.returncode == 0
+    if r is not None:
+        for line in (r.stdout or "").splitlines():
+            print("  " + line)
+        err = (r.stderr or "").strip()
+        if err:
+            for line in err.splitlines():
+                print("  " + line, file=sys.stderr)
+    if was_running:
+        print("启动输入法 ...")
+        start_fcitx()
+    return ok
+
+
+def main():
+    args = set(sys.argv[1:])
+    status_only = "--status" in args
+    pull_only = "--pull" in args
+    push_only = "--push" in args
+
+    cfg = load_config()
+    inst = read_installation()
+    local_sync = inst["sync_dir"]
+    my_id = inst["installation_id"]
+    os.makedirs(local_sync, exist_ok=True)
+    os.makedirs(LOG_DIR, exist_ok=True)
+
+    dav = Dav(cfg)
+    print("远端：%s" % dav.base)
+    print("本地：%s" % local_sync)
+    print("设备：%s" % my_id)
+    print("-" * 48)
+
+    if status_only:
+        pull(dav, local_sync, status_only=True)
+        print("输入法状态：%s" % ("运行中" if fcitx_running() else "未运行"))
+        return
+
+    if push_only:
+        n = push(dav, local_sync, my_id)
+        print("已上传 %d 个文件" % n)
+        return
+
+    pulled = pull(dav, local_sync)
+    if pull_only:
+        print("仅下载完成")
+        return
+
+    if not merge(local_sync):
+        print("合并失败，未上传。请确认输入法已退出后重试。", file=sys.stderr)
+        sys.exit(2)
+
+    n = push(dav, local_sync, my_id)
+    print("已上传 %d 个文件" % n)
+    print("同步完成：%s" % time.strftime("%Y-%m-%d %H:%M:%S"))
+
+
+if __name__ == "__main__":
+    main()

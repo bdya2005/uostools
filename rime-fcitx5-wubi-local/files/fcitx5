@@ -1,0 +1,17 @@
+#!/bin/sh
+# /usr/bin/fcitx5 —— 转发器（由 fcitx5-finalize 创建）
+#
+# 随包安装的 fcitx5 位于 /opt/fcitx5-new。
+# im-config 的 23_fcitx5.rc 与部分 D-Bus 自激活路径会调用 /usr/bin/fcitx5，
+# 故在此转发到随包安装的 daemon 包装脚本（它会加 --disable wayland、
+# 写日志、脱离终端）。
+#
+# 注意：调用方可能带 -d（daemonize）。daemon 内部是 exec 前台进程，
+# 若在这里直接 exec 会阻塞会话启动脚本，因此统一 setsid 后台化后立即返回。
+
+if pgrep -f '/opt/fcitx5-new/bin/fcitx5' >/dev/null 2>&1; then
+    exit 0
+fi
+
+setsid /usr/libexec/rime-fcitx5-local/fcitx5-daemon >/dev/null 2>&1 </dev/null &
+exit 0

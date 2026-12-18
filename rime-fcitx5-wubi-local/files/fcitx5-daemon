@@ -1,0 +1,36 @@
+#!/bin/bash
+# fcitx5-daemon —— 由 D-Bus 自激活调用的 fcitx5 启动包装
+#
+# 存在意义：
+#   直接由终端前台执行 `fcitx5 -d` 时，进程仍留在该终端的会话/进程组里，
+#   关闭终端标签会收到 SIGHUP，fcitx5 随即退出
+#   （start.log 里可见 "Get Signal No.: 15" + "Get Signal No.: 1"，
+#    紧接着 "XCB connection \":1\" got error: 1" 并卸载全部插件）。
+#   改由 dbus-daemon 拉起后，父进程是 dbus-daemon，与终端彻底解耦。
+#
+# 调用链：dbus-send → ~/.local/share/dbus-1/services/org.fcitx.Fcitx5.service
+#         → 本脚本 → exec fcitx5
+#
+# 注意：必须 --disable wayland。本机合成器的
+#       org_kde_plasma_window_management 协议比 fcitx5 5.1.7 内置 xml 新，
+#       会下发第 17 号事件，客户端 dispatch() 报错后直接 quit()。
+
+PREFIX=/opt/fcitx5-new
+LOG="$HOME/.local/share/fcitx5/start.log"
+
+export XMODIFIERS=@im=fcitx
+export GTK_IM_MODULE=fcitx5
+export QT_IM_MODULE=fcitx5
+export SDL_IM_MODULE=fcitx5
+export LD_LIBRARY_PATH="$PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+mkdir -p "$(dirname "$LOG")"
+
+# 日志轮转：长期运行日志会撑爆磁盘
+if [ -f "$LOG" ] && [ "$(stat -c%s "$LOG" 2>/dev/null || echo 0)" -gt 2097152 ]; then
+    mv -f "$LOG" "$LOG.old" 2>/dev/null || true
+fi
+
+# 注意：不加 --verbose default=4。该级别会把每一次按键写进日志，
+#       涉密环境不适宜留按键记录；排查问题时临时加上即可。
+exec "$PREFIX/bin/fcitx5" --disable wayland >> "$LOG" 2>&1

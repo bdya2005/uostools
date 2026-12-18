@@ -1,0 +1,631 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+rime-ice-update —— 雾凇拼音（iDvel/rime-ice）词库/方案自动检查与更新
+
+只管理雾凇拼音自己的文件（白名单见 is_managed）：
+  - 根目录方案：default.yaml、rime_ice.*、melt_eng.*、radical_pinyin.*、
+    double_pinyin*.schema.yaml、squirrel.yaml、weasel.yaml、
+    symbols_caps_v.yaml、symbols_v.yaml、t9.schema.yaml
+  - 目录：cn_dicts/、en_dicts/、lua/
+  - opencc/emoji.json、opencc/emoji.txt、opencc/others.txt
+绝不改动：default.custom.yaml、wubi86_jidian*、pinyin_simp*、numbers.schema.yaml、
+custom_phrase.txt、installation.yaml、user.yaml、sync/、build/、*.userdb 等。
+
+行为：
+  rime-ice-update --auto       登录自启调用：按间隔检查，发现新版弹窗询问，确认后才更新
+  rime-ice-update --check      只检查并打印最新版本
+  rime-ice-update --ask        检查，有新版弹窗询问，确认后更新（配置菜单调用）
+  rime-ice-update --update     直接更新到最新（不询问）
+  rime-ice-update --status     打印配置和本机状态
+  rime-ice-update --manifest <rime目录> <输出json>   构建打包时生成初始清单
+
+更新前会把将被覆盖的旧文件备份到 ~/.local/share/rime-ice-update/backup-<时间>/
+（保留最近 2 份）；用户自己改过的受管文件（与上次记录哈希不一致）会被跳过并提示，
+不会被悄悄覆盖。更新后优先通过 D-Bus 让运行中的 fcitx5-rime 重新部署，
+否则调用 /opt/fcitx5-new/bin/rime_deployer。
+"""
+
+import datetime
+import fnmatch
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.request
+
+VERSION = "1.1.3"
+UA = "rime-ice-update/" + VERSION
+
+HOME = os.path.expanduser("~")
+RIME_DIR = os.environ.get("RIME_ICE_RIME_DIR") or os.path.join(HOME, ".local/share/fcitx5/rime")
+STATE_DIR = os.environ.get("RIME_ICE_STATE_DIR") or os.path.join(HOME, ".local/share/rime-ice-update")
+STATE_FILE = os.path.join(STATE_DIR, "state.json")
+LOG_FILE = os.path.join(STATE_DIR, "update.log")
+CONFIG_FILE = os.environ.get("RIME_ICE_UPDATE_CONFIG") or "/etc/rime-ice-update.conf"
+MANIFEST_FILE = os.environ.get("RIME_ICE_MANIFEST") or "/usr/share/fcitx5-rime-local/rime-ice-manifest.json"
+PREFIX_LIB = "/opt/fcitx5-new/lib"
+RIME_DEPLOYER = "/opt/fcitx5-new/bin/rime_deployer"
+BACKUP_KEEP = 2
+
+DEFAULTS = {
+    "AUTO_UPDATE": "1",
+    "INTERVAL_HOURS": "24",
+    "SNOOZE_HOURS": "72",
+    "STARTUP_DELAY_SECONDS": "25",
+    "GITHUB_REPO": "iDvel/rime-ice",
+    "GITHUB_API": "https://api.github.com",
+    "GITHUB_CODELOAD": "https://codeload.github.com",
+}
+
+ROOT_FILES = {
+    "default.yaml",
+    "rime_ice.dict.yaml",
+    "rime_ice.schema.yaml",
+    "melt_eng.dict.yaml",
+    "melt_eng.schema.yaml",
+    "radical_pinyin.dict.yaml",
+    "radical_pinyin.schema.yaml",
+    "squirrel.yaml",
+    "weasel.yaml",
+    "symbols_caps_v.yaml",
+    "symbols_v.yaml",
+    "t9.schema.yaml",
+}
+ROOT_GLOBS = ("double_pinyin*.schema.yaml",)
+MANAGED_DIRS = ("cn_dicts/", "en_dicts/", "lua/")
+OPENCC_FILES = {"opencc/emoji.json", "opencc/emoji.txt", "opencc/others.txt"}
+
+
+def is_managed(rel):
+    rel = rel.replace("\\", "/")
+    if rel.startswith("/") or ".." in rel.split("/"):
+        return False
+    if rel in ROOT_FILES or rel in OPENCC_FILES:
+        return True
+    if "/" not in rel and any(fnmatch.fnmatch(rel, g) for g in ROOT_GLOBS):
+        return True
+    for d in MANAGED_DIRS:
+        if rel.startswith(d) and len(rel) > len(d):
+            return True
+    return False
+
+
+def log(msg):
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+    except Exception:
+        pass
+
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    try:
+        with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k:
+                    cfg[k] = v
+    except Exception:
+        pass
+    for k, v in os.environ.items():
+        if k.startswith("RIME_ICE_CFG_"):
+            cfg[k[len("RIME_ICE_CFG_"):]] = v
+    return cfg
+
+
+def cfg_num(cfg, key, default):
+    try:
+        return float(cfg.get(key, default))
+    except Exception:
+        return float(default)
+
+
+def load_state():
+    state = {
+        "last_check": 0,
+        "last_commit": "",
+        "last_update": 0,
+        "skipped_commit": "",
+        "skipped_at": 0,
+        "files": {},
+    }
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            state.update(d)
+            if not isinstance(state.get("files"), dict):
+                state["files"] = {}
+    except Exception:
+        pass
+    return state
+
+
+def save_state(state):
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        tmp = STATE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=2, sort_keys=True)
+        os.replace(tmp, STATE_FILE)
+    except Exception as e:
+        log("保存状态失败：%s" % e)
+
+
+def load_manifest():
+    try:
+        with open(MANIFEST_FILE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if isinstance(d.get("files"), dict):
+            return d["files"]
+    except Exception:
+        pass
+    return {}
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def fmt_time(ts):
+    if not ts:
+        return "从未"
+    try:
+        return datetime.datetime.fromtimestamp(float(ts)).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        return str(ts)
+
+
+def http_json(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=25) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def fetch_latest(cfg):
+    repo = cfg.get("GITHUB_REPO", DEFAULTS["GITHUB_REPO"])
+    api = cfg.get("GITHUB_API", DEFAULTS["GITHUB_API"]).rstrip("/")
+    data = http_json("%s/repos/%s/commits/main" % (api, repo))
+    sha = data.get("sha") or ""
+    if not sha:
+        raise RuntimeError("GitHub API 返回中没有 sha")
+    commit = data.get("commit") or {}
+    date = ((commit.get("committer") or {}).get("date") or "")
+    msg = (commit.get("message") or "").strip().splitlines()
+    return {
+        "sha": sha,
+        "short": sha[:7],
+        "date": date,
+        "message": msg[0] if msg else "",
+    }
+
+
+def download_tarball(cfg, sha, dest):
+    repo = cfg.get("GITHUB_REPO", DEFAULTS["GITHUB_REPO"])
+    base = cfg.get("GITHUB_CODELOAD", DEFAULTS["GITHUB_CODELOAD"]).rstrip("/")
+    url = "%s/%s/tar.gz/%s" % (base, repo, sha)
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=180) as r, open(dest, "wb") as f:
+        shutil.copyfileobj(r, f, 65536)
+
+
+def extract_managed(tgz, dest_dir):
+    result = {}
+    with tarfile.open(tgz, "r:gz") as tf:
+        for m in tf:
+            if not m.isfile():
+                continue
+            parts = m.name.split("/", 1)
+            if len(parts) != 2:
+                continue
+            rel = parts[1]
+            if not is_managed(rel):
+                continue
+            target = os.path.join(dest_dir, rel)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            src = tf.extractfile(m)
+            if src is None:
+                continue
+            with open(target, "wb") as f:
+                shutil.copyfileobj(src, f)
+            result[rel] = target
+    return result
+
+
+def prune_backups():
+    try:
+        items = []
+        for name in os.listdir(STATE_DIR):
+            if name.startswith("backup-"):
+                p = os.path.join(STATE_DIR, name)
+                if os.path.isdir(p):
+                    items.append((os.path.getmtime(p), p))
+        items.sort(reverse=True)
+        for _, p in items[BACKUP_KEEP:]:
+            shutil.rmtree(p, ignore_errors=True)
+    except Exception:
+        pass
+
+
+def deploy_rime():
+    """让 Rime 重新部署：优先 D-Bus 通知运行中的 fcitx5-rime，否则 rime_deployer。"""
+    # 1) fcitx5 D-Bus：SetConfig("fcitx://config/addon/rime/deploy", variant) 触发 RimeEngine::deploy()
+    gdbus = shutil.which("gdbus")
+    if gdbus:
+        try:
+            subprocess.run(
+                [
+                    gdbus, "call", "--session",
+                    "--dest", "org.fcitx.Fcitx5",
+                    "--object-path", "/controller",
+                    "--method", "org.fcitx.Fcitx.Controller1.SetConfig",
+                    "fcitx://config/addon/rime/deploy", "<'x'>",
+                ],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15, check=True,
+            )
+            return "已通知 fcitx5 重新部署 Rime（后台执行，约数秒）"
+        except Exception:
+            pass
+    # 2) 输入法未运行时直接调用 rime_deployer
+    if os.path.isfile(RIME_DEPLOYER) and os.access(RIME_DEPLOYER, os.X_OK):
+        env = os.environ.copy()
+        old = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = PREFIX_LIB + (":" + old if old else "")
+        env["RIME_USER_DATA_DIR"] = RIME_DIR
+        try:
+            subprocess.run(
+                [RIME_DEPLOYER, "--build", RIME_DIR, RIME_DIR, os.path.join(RIME_DIR, "build")],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300, env=env, check=True,
+            )
+            return "已用 rime_deployer 重新部署"
+        except Exception as e:
+            log("rime_deployer 部署失败：%s" % e)
+            return "更新完成，但重新部署失败（下次启动输入法会自动重建）"
+    return "更新完成（未找到重新部署工具，下次启动输入法会自动生效）"
+
+
+def perform_update(cfg, state, latest):
+    """执行更新，返回 summary dict。异常时抛出。"""
+    manifest = load_manifest()
+    known_map = {}
+    known_map.update(manifest)
+    known_map.update(state.get("files") or {})
+
+    tmpdir = tempfile.mkdtemp(prefix="rime-ice-update-")
+    try:
+        tgz = os.path.join(tmpdir, "src.tar.gz")
+        download_tarball(cfg, latest["sha"], tgz)
+        extracted = extract_managed(tgz, os.path.join(tmpdir, "up"))
+        if not extracted:
+            raise RuntimeError("上游压缩包里没有找到雾凇拼音受管文件（仓库结构变了？）")
+
+        ts = time.strftime("%Y%m%d-%H%M%S")
+        backup_dir = os.path.join(STATE_DIR, "backup-" + ts)
+        updated, added, conflicts, identical = [], [], [], []
+        files_state = state.setdefault("files", {})
+        backup_used = False
+
+        for rel in sorted(extracted):
+            src = extracted[rel]
+            new_hash = sha256_file(src)
+            local = os.path.join(RIME_DIR, rel)
+            old_known = known_map.get(rel)
+
+            if os.path.exists(local):
+                local_hash = sha256_file(local)
+                if local_hash == new_hash:
+                    identical.append(rel)
+                    files_state[rel] = new_hash
+                    continue
+                if old_known is not None and local_hash != old_known:
+                    conflicts.append(rel)
+                    continue
+                # 备份旧文件（保留相对路径）
+                dst = os.path.join(backup_dir, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(local, dst)
+                backup_used = True
+                os.makedirs(os.path.dirname(local), exist_ok=True)
+                tmp_local = local + ".rime-ice-update.tmp"
+                shutil.copyfile(src, tmp_local)
+                shutil.copymode(local, tmp_local)
+                os.replace(tmp_local, local)
+                updated.append(rel)
+                files_state[rel] = new_hash
+            else:
+                os.makedirs(os.path.dirname(local), exist_ok=True)
+                shutil.copyfile(src, local)
+                os.chmod(local, 0o644)
+                added.append(rel)
+                files_state[rel] = new_hash
+
+        now = time.time()
+        state["last_commit"] = latest["sha"]
+        state["last_check"] = now
+        state["last_update"] = now
+        state["skipped_commit"] = ""
+        state["skipped_at"] = 0
+        save_state(state)
+
+        deploy_msg = "无文件变化，无需重新部署"
+        if updated or added:
+            deploy_msg = deploy_rime()
+            # 部署是异步的，给一点时间让 fcitx5 开始重建
+            time.sleep(2)
+        prune_backups()
+        if backup_used:
+            log("更新到 %s：更新 %d，新增 %d，跳过冲突 %d，备份 %s" % (
+                latest["short"], len(updated), len(added), len(conflicts), backup_dir))
+        else:
+            log("检查到 %s：更新 %d，新增 %d，跳过冲突 %d" % (
+                latest["short"], len(updated), len(added), len(conflicts)))
+        return {
+            "updated": updated,
+            "added": added,
+            "conflicts": conflicts,
+            "identical": identical,
+            "backup_dir": backup_dir if backup_used else "",
+            "deploy_msg": deploy_msg,
+        }
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def has_display():
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
+def zenity_question(latest):
+    text = (
+        "发现雾凇拼音新版本（上游提交 %s，%s）。\n\n%s\n\n"
+        "是否现在更新？\n"
+        "· 只更新雾凇拼音自己的词库、方案和 Lua 脚本；\n"
+        "· 更新前会备份旧文件，不会改动极点五笔、default.custom.yaml 和个人词库；\n"
+        "· 你手动改过的受管文件会被跳过，不会覆盖。"
+    ) % (latest["short"], latest["date"][:10] or "日期未知", latest["message"] or "（无提交说明）")
+    try:
+        rc = subprocess.run(
+            ["zenity", "--question", "--title=雾凇拼音更新",
+             "--width=540", "--ok-label=现在更新", "--cancel-label=以后再说",
+             "--text=" + text],
+            timeout=600,
+        ).returncode
+        return rc == 0
+    except Exception:
+        return False
+
+
+def zenity_error(text):
+    try:
+        subprocess.run(["zenity", "--error", "--title=雾凇拼音更新", "--width=460", "--text=" + text], timeout=30)
+    except Exception:
+        pass
+
+
+def notify(title, body):
+    ns = shutil.which("notify-send")
+    if not ns or not has_display():
+        return
+    try:
+        subprocess.run([ns, "-a", "rime-ice-update", "-i", "dialog-information", title, body], timeout=10)
+    except Exception:
+        pass
+
+
+def summary_text(res, latest):
+    lines = []
+    lines.append("雾凇拼音已更新到上游提交 %s（%s）" % (latest["short"], latest["date"][:10] or "日期未知"))
+    lines.append("更新文件：%d 个；新增文件：%d 个" % (len(res["updated"]), len(res["added"])))
+    if res["identical"]:
+        lines.append("内容未变：%d 个" % len(res["identical"]))
+    if res["conflicts"]:
+        lines.append("")
+        lines.append("以下 %d 个文件你本地改过，已保留未覆盖：" % len(res["conflicts"]))
+        for p in res["conflicts"][:20]:
+            lines.append("  " + p)
+        if len(res["conflicts"]) > 20:
+            lines.append("  …… 等共 %d 个" % len(res["conflicts"]))
+    if res["backup_dir"]:
+        lines.append("")
+        lines.append("旧文件备份在：%s" % res["backup_dir"])
+    lines.append("部署：%s" % res["deploy_msg"])
+    lines.append("日志：%s" % LOG_FILE)
+    return "\n".join(lines)
+
+
+def cmd_status():
+    cfg = load_config()
+    state = load_state()
+    manifest = load_manifest()
+    print("rime-ice-update %s" % VERSION)
+    print("Rime 用户目录：%s" % RIME_DIR)
+    print("配置文件：%s" % CONFIG_FILE)
+    print("自动检查：%s（间隔 %s 小时，暂缓 %s 小时）" % (
+        "开启" if cfg.get("AUTO_UPDATE", "1") == "1" else "关闭",
+        cfg.get("INTERVAL_HOURS"), cfg.get("SNOOZE_HOURS")))
+    print("上游仓库：%s" % cfg.get("GITHUB_REPO"))
+    print("上次检查：%s" % fmt_time(state.get("last_check")))
+    print("已更新提交：%s" % (state.get("last_commit") or "无"))
+    print("上次更新：%s" % fmt_time(state.get("last_update")))
+    if state.get("skipped_commit"):
+        print("已暂缓提交：%s（%s）" % (state.get("skipped_commit")[:7], fmt_time(state.get("skipped_at"))))
+    print("受管文件记录：%d 个（初始清单 %d 个）" % (len(state.get("files") or {}), len(manifest)))
+    return 0
+
+
+def cmd_check():
+    cfg = load_config()
+    state = load_state()
+    try:
+        latest = fetch_latest(cfg)
+    except Exception as e:
+        print("检查失败：%s" % e)
+        log("检查失败：%s" % e)
+        return 2
+    print("已安装记录提交：%s" % (state.get("last_commit") or "无（从未更新）"))
+    print("上游最新提交：%s（%s）%s" % (latest["short"], latest["date"], latest["message"]))
+    if state.get("last_commit") == latest["sha"]:
+        print("==> 已是最新")
+        return 0
+    print("==> 有新版本可更新")
+    return 1
+
+
+def cmd_update(ask):
+    cfg = load_config()
+    state = load_state()
+    try:
+        latest = fetch_latest(cfg)
+    except Exception as e:
+        msg = "联网检查失败：%s" % e
+        print(msg)
+        log(msg)
+        if ask:
+            zenity_error(msg)
+        return 2
+    if state.get("last_commit") == latest["sha"]:
+        msg = "雾凇拼音已是最新（上游提交 %s，%s）" % (latest["short"], latest["date"][:10] or "日期未知")
+        print(msg)
+        log(msg)
+        return 0
+    if ask:
+        if not zenity_question(latest):
+            msg = "已暂缓更新（上游提交 %s）" % latest["short"]
+            state["skipped_commit"] = latest["sha"]
+            state["skipped_at"] = time.time()
+            state["last_check"] = time.time()
+            save_state(state)
+            print(msg)
+            log(msg)
+            return 0
+    try:
+        res = perform_update(cfg, state, latest)
+    except Exception as e:
+        msg = "更新失败：%s" % e
+        print(msg)
+        log(msg)
+        if ask:
+            zenity_error(msg)
+        return 1
+    text = summary_text(res, latest)
+    print(text)
+    if ask:
+        notify("雾凇拼音已更新", "已更新到提交 %s（%d 个文件）" % (latest["short"], len(res["updated"]) + len(res["added"])))
+    return 0
+
+
+def cmd_auto(args):
+    cfg = load_config()
+    if cfg.get("AUTO_UPDATE", "1") != "1":
+        return 0
+    state = load_state()
+    now = time.time()
+    interval = cfg_num(cfg, "INTERVAL_HOURS", 24)
+    if now - float(state.get("last_check") or 0) < interval * 3600:
+        return 0
+    # 登录后稍等桌面/网络就绪
+    if "--no-delay" not in args:
+        delay = cfg_num(cfg, "STARTUP_DELAY_SECONDS", 25)
+        if delay > 0:
+            time.sleep(min(delay, 300))
+    state["last_check"] = time.time()
+    save_state(state)
+    try:
+        latest = fetch_latest(cfg)
+    except Exception as e:
+        log("自动检查失败（下次登录再试）：%s" % e)
+        return 0
+    if latest["sha"] == state.get("last_commit"):
+        return 0
+    snooze = cfg_num(cfg, "SNOOZE_HOURS", 72)
+    if latest["sha"] == state.get("skipped_commit") and \
+            time.time() - float(state.get("skipped_at") or 0) < snooze * 3600:
+        return 0
+    if not has_display() or not shutil.which("zenity"):
+        log("发现新版本 %s，但当前没有图形界面，跳过提醒" % latest["short"])
+        return 0
+    if not zenity_question(latest):
+        state["skipped_commit"] = latest["sha"]
+        state["skipped_at"] = time.time()
+        save_state(state)
+        log("用户选择以后再说：%s" % latest["short"])
+        return 0
+    try:
+        res = perform_update(cfg, state, latest)
+    except Exception as e:
+        log("自动更新失败：%s" % e)
+        notify("雾凇拼音更新失败", str(e))
+        return 0
+    notify("雾凇拼音已更新", "已更新到提交 %s（更新 %d 个文件，新增 %d 个）" % (
+        latest["short"], len(res["updated"]), len(res["added"])))
+    return 0
+
+
+def cmd_manifest(args):
+    if len(args) != 2:
+        print("用法：rime-ice-update --manifest <rime目录> <输出json>", file=sys.stderr)
+        return 2
+    rime_dir, out_json = args
+    files = {}
+    for dp, dn, fn in os.walk(rime_dir):
+        dn[:] = [d for d in dn if d not in ("build", "sync") and not d.endswith(".userdb") and not d.startswith(".")]
+        for name in fn:
+            p = os.path.join(dp, name)
+            rel = os.path.relpath(p, rime_dir).replace(os.sep, "/")
+            if rel.startswith(".") or not is_managed(rel):
+                continue
+            files[rel] = sha256_file(p)
+    os.makedirs(os.path.dirname(out_json), exist_ok=True)
+    with open(out_json, "w", encoding="utf-8") as f:
+        json.dump({"version": 1, "repo": DEFAULTS["GITHUB_REPO"], "files": files},
+                  f, ensure_ascii=False, indent=1, sort_keys=True)
+    print("manifest: %d files -> %s" % (len(files), out_json))
+    return 0
+
+
+def usage():
+    print(__doc__)
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        usage()
+        return 0
+    cmd = args[0]
+    if cmd == "--manifest":
+        return cmd_manifest(args[1:])
+    if cmd == "--status":
+        return cmd_status()
+    if cmd == "--check":
+        return cmd_check()
+    if cmd == "--ask":
+        return cmd_update(ask=True)
+    if cmd == "--update":
+        return cmd_update(ask=False)
+    if cmd == "--auto":
+        return cmd_auto(args[1:])
+    print("未知参数：%s" % cmd, file=sys.stderr)
+    usage()
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

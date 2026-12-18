@@ -1,0 +1,17 @@
+#!/bin/sh
+# rime-fcitx5-wubi-local preinst
+# 1.1.0 起把自编译 fcitx5 前缀安装到系统级 /opt/fcitx5-new（所有用户共享），
+# 不再写入任何用户家目录，因此无需像 1.0.0 那样创建 /home/<user>/opt。
+# 安装/升级前停掉正在运行的 fcitx5，避免替换 ELF/共享库期间进程 dlopen 到
+# 新旧混杂的库；postinst 结束时会通过用户会话 D-Bus 重新拉起。
+set -u
+
+case "${1:-}" in
+    install|upgrade)
+        pkill -x fcitx5 2>/dev/null || true
+        sleep 0.5
+        pkill -9 -x fcitx5 2>/dev/null || true
+        ;;
+esac
+
+exit 0

@@ -1,0 +1,36 @@
+#!/bin/sh
+# rime-fcitx5-wubi-local prerm
+# 卸载/升级/去配置前停止所有用户的 fcitx5 进程。
+# 保留用户数据（~/.local/share/fcitx5/rime、~/.config/fcitx5 等）不动。
+set -u
+
+stop_all_fcitx5() {
+    # 先尝试走用户会话 D-Bus 的优雅退出
+    for bus in /run/user/[0-9]*/bus; do
+        [ -S "$bus" ] || continue
+        uid="$(printf '%s' "$bus" | sed 's|^/run/user/\([0-9]*\)/bus$|\1|')"
+        uname="$(id -nu "$uid" 2>/dev/null || true)"
+        [ -n "$uname" ] || continue
+        if [ -x /usr/sbin/runuser ]; then
+            home="$(getent passwd "$uname" 2>/dev/null | cut -d: -f6)"
+            /usr/sbin/runuser -u "$uname" -- env \
+                HOME="$home" \
+                XDG_RUNTIME_DIR="/run/user/$uid" \
+                DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" \
+                dbus-send --session --print-reply --dest=org.fcitx.Fcitx5 \
+                /controller org.fcitx.Fcitx.Controller1.Exit >/dev/null 2>&1 || true
+        fi
+    done
+    sleep 1
+    pkill -x fcitx5 2>/dev/null || true
+    sleep 0.5
+    pkill -9 -x fcitx5 2>/dev/null || true
+}
+
+case "${1:-}" in
+    remove|upgrade|deconfigure)
+        stop_all_fcitx5
+        ;;
+esac
+
+exit 0
